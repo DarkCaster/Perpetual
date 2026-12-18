@@ -215,12 +215,16 @@ func Stage2(
 			// Filter-out code blocks from response
 			filteredResponse := utils.FilterAndTrimResponse(response, prCfg.RegexpArray(config.K_ProjectCodeTagsRx), logger)
 			if len(filteredResponse) < 1 {
-				if onFailRetriesLeft < 1 {
-					logger.Panicln("Filtered reasonings response from AI is empty or invalid")
-				} else {
-					logger.Warnln("Filtered reasonings response from AI is empty or invalid, retrying")
+				// Use less strict response-trimming, previous call to utils.FilterAndTrimResponse will warn about code-blocks
+				filteredResponse = strings.Trim(response, " \t\n") //trim spaces, tabs, new lines
+				if len(filteredResponse) < 1 {
+					if onFailRetriesLeft < 1 {
+						logger.Panicln("Filtered reasonings response from AI is empty")
+					} else {
+						logger.Warnln("Filtered reasonings response from AI is empty, retrying")
+					}
+					continue
 				}
-				continue
 			}
 			response = filteredResponse
 		}
