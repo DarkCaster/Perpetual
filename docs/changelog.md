@@ -21,6 +21,10 @@ Starting from **v3.0.0**, the following versioning policy is implemented:
 
 # Roadmap
 
+Obsolete features removal:
+
+- Remove direct Ollama support: I just cannot spend more time on dedicated ollama support that I do not use. Ollama should still work with universal Generic provider that use `/v1/chat/completions` OpenAI compatible API endpoint. The only downside that it will remove support for context size estimation with automatic gradual model reload with bigger context, hovewer this logic was not precise and there is still no `/api/tokenize` endpoint at Ollama for precise token estimation.
+
 General improvements:
 
 - Store already implemented file-changes at the `implement` stage 4 as separate messages in the message history to improve LLM caching.
