@@ -10,16 +10,12 @@ import (
 	"github.com/DarkCaster/Perpetual/utils"
 )
 
-// stage4FilePlaceholder marks the position inside the stage4 "changes done" response template
-// where the complete resulting file fragment is inserted.
-const stage4FilePlaceholder = "###FILE###"
-
 // createStage4ChangesDoneMessages creates a pair of messages that records the completed result of
 // implementing the planned changes in a single file:
 //
 //   - a user request containing the instruction to apply the planned changes to the file;
-//   - a simulated assistant response containing the filename and the complete resulting file
-//     contents, marked as a cache breakpoint.
+//   - a simulated assistant response built directly from the filename and the complete resulting
+//     file contents, marked as a cache breakpoint.
 //
 // Because the pair is self-contained and never modifies previously produced messages, the stage4
 // message history stays append-only and the generated prefix remains unchanged between requests,
@@ -39,9 +35,9 @@ func createStage4ChangesDoneMessages(
 		cfg.Regexp(config.K_ImplementFilenameEmbedRx),
 		fileName)
 	if err != nil {
-		// Configurations created before the filename placeholder was introduced do not contain it,
-		// so provide the filename separately as a tagged index fragment
-		logger.Errorln("Failed to replace filename tag in stage4 changes-done prompt:", err)
+		// The stage4 changes-done prompt template must contain the filename tag used for automatic
+		// filename substitution, so provide the filename separately as a tagged index fragment
+		logger.Errorln("Stage4 changes-done prompt template must contain the filename tag for filename auto-substitution:", err)
 		request = llm.AddPlainTextFragment(request, changesDonePrompt)
 		request = llm.AddIndexFragment(request, fileName, prCfg.Tags(config.K_ProjectFilenameTags))
 	} else {
@@ -50,18 +46,7 @@ func createStage4ChangesDoneMessages(
 
 	// Create the simulated response message with the resulting file contents
 	response := llm.NewMessage(llm.SimulatedAIResponse)
-	responseTemplate := cfg.String(config.K_ImplementStage4ChangesDoneResponse)
-	textBeforeFile, textAfterFile, hasFilePlaceholder := strings.Cut(responseTemplate, stage4FilePlaceholder)
-	if !hasFilePlaceholder {
-		logger.Debugln("Stage4 changes-done response template does not contain placeholder:", config.K_ImplementStage4ChangesDoneResponse)
-	}
-	if textBeforeFile != "" {
-		response = llm.AddPlainTextFragment(response, textBeforeFile)
-	}
 	response = llm.AddFileFragment(response, fileName, fileContents, prCfg.Tags(config.K_ProjectFilenameTags))
-	if textAfterFile != "" {
-		response = llm.AddPlainTextFragment(response, textAfterFile)
-	}
 	// Only the assistant response is used as a cache breakpoint, the request belongs to the
 	// changing part of the history
 	response.CacheBreakpoint = true

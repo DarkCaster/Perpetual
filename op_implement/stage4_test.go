@@ -23,9 +23,6 @@ var stage4TestFilenameTags = utils.TagPair{Left: "<filename>", Right: "</filenam
 const stage4TestRequestTemplate = "Apply the planned changes to the file \"" + stage4FilenamePlaceholder +
 	"\". Return the filename enclosed in filename tags, followed by the complete updated file in a single Markdown code block. Include nothing else."
 
-// stage4TestResponseTemplate is the default stage4 changes-done response template.
-const stage4TestResponseTemplate = stage4FilePlaceholder
-
 // stage4TestLogger is a no-op logging.ILogger used by the stage4 tests. Panic-level
 // methods panic so unexpected internal errors surface as test failures.
 type stage4TestLogger struct{}
@@ -65,11 +62,10 @@ func newStage4TestConfigs() (*stage4TestConfig, *stage4TestConfig) {
 	opCfg := &stage4TestConfig{
 		tags: stage4TestFilenameTags,
 		values: map[string]string{
-			"system_prompt":                "You are a highly skilled Go programming language software developer.",
-			"system_prompt_ack":            "Understood. I will respond accordingly in my subsequent replies.",
-			"stage4_changes_done_prompt":   stage4TestRequestTemplate,
-			"stage4_changes_done_response": stage4TestResponseTemplate,
-			"filename_embed_rx":            stage4FilenamePlaceholder,
+			"system_prompt":              "You are a highly skilled Go programming language software developer.",
+			"system_prompt_ack":          "Understood. I will respond accordingly in my subsequent replies.",
+			"stage4_changes_done_prompt": stage4TestRequestTemplate,
+			"filename_embed_rx":          stage4FilenamePlaceholder,
 		},
 	}
 	return projectCfg, opCfg
@@ -145,34 +141,16 @@ func TestCreateStage4ChangesDoneMessages(t *testing.T) {
 	const fileContents = "package main\n\nfunc main() {\n\tprintln(\"Hello\")\n}\n"
 
 	testCases := []struct {
-		name             string
-		requestTemplate  string
-		responseTemplate string
+		name            string
+		requestTemplate string
 	}{
 		{
-			name:             "default templates",
-			requestTemplate:  stage4TestRequestTemplate,
-			responseTemplate: stage4TestResponseTemplate,
+			name:            "default template with filename placeholder",
+			requestTemplate: stage4TestRequestTemplate,
 		},
 		{
-			name:             "response template with surrounding text",
-			requestTemplate:  stage4TestRequestTemplate,
-			responseTemplate: "Changes applied.\n" + stage4FilePlaceholder + "\nFile is ready.",
-		},
-		{
-			name:             "legacy request template without filename placeholder",
-			requestTemplate:  "Apply the planned changes to the file. Return the filename enclosed in filename tags, followed by the complete updated file in a single Markdown code block. Include nothing else.",
-			responseTemplate: stage4TestResponseTemplate,
-		},
-		{
-			name:             "legacy response template without file placeholder",
-			requestTemplate:  stage4TestRequestTemplate,
-			responseTemplate: "Changes applied.",
-		},
-		{
-			name:             "legacy templates without any placeholder",
-			requestTemplate:  "Apply the planned changes.",
-			responseTemplate: "Done.",
+			name:            "template without filename placeholder falls back to index fragment",
+			requestTemplate: "Apply the planned changes to the file. Return the filename enclosed in filename tags, followed by the complete updated file in a single Markdown code block. Include nothing else.",
 		},
 	}
 
@@ -180,7 +158,6 @@ func TestCreateStage4ChangesDoneMessages(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			projectCfg, opCfg := newStage4TestConfigs()
 			opCfg.values["stage4_changes_done_prompt"] = tc.requestTemplate
-			opCfg.values["stage4_changes_done_response"] = tc.responseTemplate
 			logger := &stage4TestLogger{}
 
 			request, response := createStage4ChangesDoneMessages(projectCfg, opCfg, fileName, fileContents, logger)
@@ -225,7 +202,7 @@ func TestCreateStage4ChangesDoneMessages(t *testing.T) {
 				}
 				indexFragment := request.Fragments[1]
 				if indexFragment.Type != llm.IndexFragment {
-					t.Fatalf("fallback request fragment type = %d, want %d (IndexFragment)", indexFragment.Type, llm.IndexFragment)
+					t.Fatalf("fallback request fragment type = %d, want %d (IndexFragment)", request.Fragments[1].Type, llm.IndexFragment)
 				}
 				if indexFragment.FileName != fileName {
 					t.Errorf("fallback index fragment filename = %q, want %q", indexFragment.FileName, fileName)
@@ -235,7 +212,10 @@ func TestCreateStage4ChangesDoneMessages(t *testing.T) {
 				}
 			}
 
-			// Response fragments
+			// Response fragments: built directly from the filename and its contents, without any text template
+			if len(response.Fragments) != 1 {
+				t.Fatalf("response must contain exactly 1 fragment, got %d", len(response.Fragments))
+			}
 			fileFragment, found := findFileFragment(response)
 			if !found {
 				t.Fatalf("response message does not contain a file fragment")
@@ -249,29 +229,9 @@ func TestCreateStage4ChangesDoneMessages(t *testing.T) {
 			if fileFragment.FileNameTags != stage4TestFilenameTags {
 				t.Errorf("file fragment tags = %+v, want %+v", fileFragment.FileNameTags, stage4TestFilenameTags)
 			}
-
-			// Text around the placeholder
-			wantTexts := []string{}
-			if textBefore, _, ok := strings.Cut(tc.responseTemplate, stage4FilePlaceholder); ok && textBefore != "" {
-				wantTexts = append(wantTexts, textBefore)
-			} else if !ok && tc.responseTemplate != "" {
-				wantTexts = append(wantTexts, tc.responseTemplate)
-			}
-			if _, textAfter, ok := strings.Cut(tc.responseTemplate, stage4FilePlaceholder); ok && textAfter != "" {
-				wantTexts = append(wantTexts, textAfter)
-			}
-			var gotTexts []string
 			for _, fragment := range response.Fragments {
 				if fragment.Type == llm.PlainTextFragment {
-					gotTexts = append(gotTexts, fragment.Contents)
-				}
-			}
-			if len(gotTexts) != len(wantTexts) {
-				t.Fatalf("response plain-text fragments count = %d, want %d (got %v, want %v)", len(gotTexts), len(wantTexts), gotTexts, wantTexts)
-			}
-			for i := range wantTexts {
-				if gotTexts[i] != wantTexts[i] {
-					t.Errorf("response plain-text fragment #%d = %q, want %q", i, gotTexts[i], wantTexts[i])
+					t.Errorf("response must not contain plain-text fragments, got: %q", fragment.Contents)
 				}
 			}
 
