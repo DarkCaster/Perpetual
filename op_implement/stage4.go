@@ -60,7 +60,7 @@ func Stage4(projectRootDir string,
 	prCfg config.Config,
 	cfg config.Config,
 	filesToMdLangMappings utils.TextMatcher[string],
-	stage2Messages []llm.Message,
+	previousMessages []llm.Message,
 	otherFiles []string,
 	targetFiles []string,
 	noIncrMode bool,
@@ -96,7 +96,7 @@ func Stage4(projectRootDir string,
 	// Persistent message history inherited from the previous stages. Each successfully processed
 	// file is appended to it as a request/response pair, so the generated prefix never changes
 	// between requests and both explicit and implicit prefix caching stay usable.
-	stage4Messages := utils.NewSlice(stage2Messages...)
+	stage4Messages := utils.NewSlice(previousMessages...)
 	// we can benefit from caching at this point, messages up to this point should not change
 	if len(stage4Messages) > 0 {
 		stage4Messages[len(stage4Messages)-1].CacheBreakpoint = true
