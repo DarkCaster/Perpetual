@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/DarkCaster/Perpetual/config"
@@ -139,5 +140,96 @@ func TestInitDescriptionFileSaved(t *testing.T) {
 
 	if savedContent != descriptionContent {
 		t.Errorf("saved description content mismatch.\nExpected:\n%s\nGot:\n%s", descriptionContent, savedContent)
+	}
+}
+
+// TestInitStage4ChangesDoneTemplates verifies that the generated implement configuration
+// contains the stage4 "changes done" prompt/response templates that drive the append-only
+// completed-file message history, and that the configuration loads successfully.
+func TestInitStage4ChangesDoneTemplates(t *testing.T) {
+	tempDir := t.TempDir()
+	perpetualDir := filepath.Join(tempDir, ".perpetual")
+
+	setPerpetualDirEnv(t, perpetualDir)
+
+	logger := &testLogger{}
+	if err := Init("test-version", "go", false, "", "", logger); err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+
+	implementConfigPath := filepath.Join(perpetualDir, config.OpImplementConfigFile)
+
+	// Verify the raw generated configuration file contents
+	rawConfig := map[string]any{}
+	if err := utils.LoadJsonFile(implementConfigPath, &rawConfig); err != nil {
+		t.Fatalf("failed to load generated implement config: %v", err)
+	}
+
+	promptRaw, ok := rawConfig[config.K_ImplementStage4ChangesDonePrompt]
+	if !ok {
+		t.Fatalf("implement config does not contain %s key", config.K_ImplementStage4ChangesDonePrompt)
+	}
+	prompt, ok := promptRaw.(string)
+	if !ok {
+		t.Fatalf("%s is not a string, got %T", config.K_ImplementStage4ChangesDonePrompt, promptRaw)
+	}
+	if !strings.Contains(prompt, "###FILENAME###") {
+		t.Errorf("%s must contain the ###FILENAME### placeholder, got: %q", config.K_ImplementStage4ChangesDonePrompt, prompt)
+	}
+	if !strings.Contains(strings.ToLower(prompt), "filename tags") {
+		t.Errorf("%s must instruct to return the filename enclosed in filename tags, got: %q", config.K_ImplementStage4ChangesDonePrompt, prompt)
+	}
+	if !strings.Contains(strings.ToLower(prompt), "complete updated file") {
+		t.Errorf("%s must instruct to return the complete updated file, got: %q", config.K_ImplementStage4ChangesDonePrompt, prompt)
+	}
+
+	responseRaw, ok := rawConfig[config.K_ImplementStage4ChangesDoneResponse]
+	if !ok {
+		t.Fatalf("implement config does not contain %s key", config.K_ImplementStage4ChangesDoneResponse)
+	}
+	responseTemplate, ok := responseRaw.(string)
+	if !ok {
+		t.Fatalf("%s is not a string, got %T", config.K_ImplementStage4ChangesDoneResponse, responseRaw)
+	}
+	if !strings.Contains(responseTemplate, "###FILE###") {
+		t.Errorf("%s must contain the ###FILE### placeholder, got: %q", config.K_ImplementStage4ChangesDoneResponse, responseTemplate)
+	}
+
+	// Verify the configuration loads through the config loader and exposes the same values
+	loadedConfig := config.LoadOpImplementConfig(perpetualDir, &testLogger{})
+
+	loadedPrompt := loadedConfig.String(config.K_ImplementStage4ChangesDonePrompt)
+	if loadedPrompt != prompt {
+		t.Errorf("loaded %s mismatch, got %q, want %q", config.K_ImplementStage4ChangesDonePrompt, loadedPrompt, prompt)
+	}
+
+	loadedResponseTemplate := loadedConfig.String(config.K_ImplementStage4ChangesDoneResponse)
+	if loadedResponseTemplate != responseTemplate {
+		t.Errorf("loaded %s mismatch, got %q, want %q", config.K_ImplementStage4ChangesDoneResponse, loadedResponseTemplate, responseTemplate)
+	}
+
+	// Verify the filename embedding regexp compiles and matches the placeholder inside the prompt
+	filenameRx := loadedConfig.Regexp(config.K_ImplementFilenameEmbedRx)
+	if filenameRx == nil {
+		t.Fatalf("%s regexp is nil", config.K_ImplementFilenameEmbedRx)
+	}
+	if !filenameRx.MatchString(loadedPrompt) {
+		t.Errorf("%s regexp does not match the generated %s prompt: %q", config.K_ImplementFilenameEmbedRx, config.K_ImplementStage4ChangesDonePrompt, loadedPrompt)
+	}
+
+	// The filename-embedding regexp is only meant to locate the request-side placeholder
+	// (###FILENAME###) inside the stage4 "changes done" prompt. It must never match the
+	// response-side file placeholder (###FILE###) used by the stage4 "changes done"
+	// response template, otherwise building the append-only completed-file history would
+	// end up substituting a filename into the response template. Assert that the two
+	// placeholders stay distinct.
+	if filenameRx.MatchString(loadedResponseTemplate) {
+		t.Errorf("%s regexp unexpectedly matches the response template: %q", config.K_ImplementFilenameEmbedRx, loadedResponseTemplate)
+	}
+
+	// The response template must keep its own file placeholder intact so that
+	// createStage4ChangesDoneMessages can split it around the file fragment.
+	if !strings.Contains(loadedResponseTemplate, "###FILE###") {
+		t.Errorf("%s must contain the ###FILE### placeholder, got: %q", config.K_ImplementStage4ChangesDoneResponse, loadedResponseTemplate)
 	}
 }

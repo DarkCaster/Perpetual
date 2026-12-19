@@ -10,6 +10,65 @@ import (
 	"github.com/DarkCaster/Perpetual/utils"
 )
 
+// stage4FilePlaceholder marks the position inside the stage4 "changes done" response template
+// where the complete resulting file fragment is inserted.
+const stage4FilePlaceholder = "###FILE###"
+
+// createStage4ChangesDoneMessages creates a pair of messages that records the completed result of
+// implementing the planned changes in a single file:
+//
+//   - a user request containing the instruction to apply the planned changes to the file;
+//   - a simulated assistant response containing the filename and the complete resulting file
+//     contents, marked as a cache breakpoint.
+//
+// Because the pair is self-contained and never modifies previously produced messages, the stage4
+// message history stays append-only and the generated prefix remains unchanged between requests,
+// which keeps explicit and implicit prefix-caching opportunities intact.
+func createStage4ChangesDoneMessages(
+	prCfg config.Config,
+	cfg config.Config,
+	fileName string,
+	fileContents string,
+	logger logging.ILogger,
+) (llm.Message, llm.Message) {
+	// Create the request message with the changes instruction
+	request := llm.NewMessage(llm.UserRequest)
+	changesDonePrompt := cfg.String(config.K_ImplementStage4ChangesDonePrompt)
+	requestText, err := utils.ReplaceTagRx(
+		changesDonePrompt,
+		cfg.Regexp(config.K_ImplementFilenameEmbedRx),
+		fileName)
+	if err != nil {
+		// Configurations created before the filename placeholder was introduced do not contain it,
+		// so provide the filename separately as a tagged index fragment
+		logger.Errorln("Failed to replace filename tag in stage4 changes-done prompt:", err)
+		request = llm.AddPlainTextFragment(request, changesDonePrompt)
+		request = llm.AddIndexFragment(request, fileName, prCfg.Tags(config.K_ProjectFilenameTags))
+	} else {
+		request = llm.AddPlainTextFragment(request, requestText)
+	}
+
+	// Create the simulated response message with the resulting file contents
+	response := llm.NewMessage(llm.SimulatedAIResponse)
+	responseTemplate := cfg.String(config.K_ImplementStage4ChangesDoneResponse)
+	textBeforeFile, textAfterFile, hasFilePlaceholder := strings.Cut(responseTemplate, stage4FilePlaceholder)
+	if !hasFilePlaceholder {
+		logger.Debugln("Stage4 changes-done response template does not contain placeholder:", config.K_ImplementStage4ChangesDoneResponse)
+	}
+	if textBeforeFile != "" {
+		response = llm.AddPlainTextFragment(response, textBeforeFile)
+	}
+	response = llm.AddFileFragment(response, fileName, fileContents, prCfg.Tags(config.K_ProjectFilenameTags))
+	if textAfterFile != "" {
+		response = llm.AddPlainTextFragment(response, textAfterFile)
+	}
+	// Only the assistant response is used as a cache breakpoint, the request belongs to the
+	// changing part of the history
+	response.CacheBreakpoint = true
+
+	return request, response
+}
+
 // Perform the actual code implementation process based on the Stage 2 and 3 answers, which includes the contents of other files related to the files for which we need to implement the code and extra reasonings (if enabled).
 func Stage4(projectRootDir string,
 	perpetualDir string,
@@ -37,7 +96,6 @@ func Stage4(projectRootDir string,
 	}
 
 	processedFileContents := make(map[string]string)
-	var processedFiles []string
 
 	logger.Infoln("Running stage4: implementing code")
 	debugString := connector.GetDebugString()
@@ -50,40 +108,16 @@ func Stage4(projectRootDir string,
 
 	// Main processing loop
 	allowCaching := len(otherFiles)+len(targetFiles) >= connector.GetMinPrefixRepsForCaching()
-	//we can benefit from caching at this point, messages up to this point should not change
-	if len(stage2Messages) > 0 {
-		stage2Messages[len(stage2Messages)-1].CacheBreakpoint = true
+	// Persistent message history inherited from the previous stages. Each successfully processed
+	// file is appended to it as a request/response pair, so the generated prefix never changes
+	// between requests and both explicit and implicit prefix caching stay usable.
+	stage4Messages := utils.NewSlice(stage2Messages...)
+	// we can benefit from caching at this point, messages up to this point should not change
+	if len(stage4Messages) > 0 {
+		stage4Messages[len(stage4Messages)-1].CacheBreakpoint = true
 	}
 	for workPending := true; workPending; workPending = len(otherFiles) > 0 || len(targetFiles) > 0 {
 		logger.Debugln("Work pending:", workPending) // Add debug logging
-
-		// Generate change-done message from already processed files
-		stage4ChangesDoneMessage := llm.AddPlainTextFragment(
-			llm.NewMessage(llm.UserRequest),
-			cfg.String(config.K_ImplementStage4ChangesDonePrompt))
-
-		for _, item := range processedFiles {
-			contents, ok := processedFileContents[item]
-			if !ok {
-				logger.Errorln("Failed to add file contents to stage4:", err)
-			} else {
-				stage4ChangesDoneMessage = llm.AddFileFragment(
-					stage4ChangesDoneMessage,
-					item,
-					contents,
-					prCfg.Tags(config.K_ProjectFilenameTags))
-			}
-		}
-
-		stage4ChangesDoneResponseMessage := llm.AddPlainTextFragment(
-			llm.NewMessage(llm.SimulatedAIResponse),
-			cfg.String(config.K_ImplementStage4ChangesDoneResponse))
-
-		stage4Messages := utils.NewSlice(stage2Messages...)
-		if len(processedFiles) > 0 {
-			stage4Messages = append(stage4Messages, stage4ChangesDoneMessage)
-			stage4Messages = append(stage4Messages, stage4ChangesDoneResponseMessage)
-		}
 
 		pendingFile := ""
 		if len(otherFiles) > 0 {
@@ -150,7 +184,9 @@ func Stage4(projectRootDir string,
 		for ; onFailRetriesLeft >= 0; onFailRetriesLeft-- {
 			llm.GetSimpleRawMessageLogger(perpetualDir)(fmt.Sprintf("=== Implement (stage 4): %s\n\n\n", pendingFile))
 
-			// Create a copy, so it will be discarded on retry
+			// Create a copy, so it will be discarded on retry. Temporary query messages - the file
+			// processing prompt, partial responses and continuation requests - are appended only to
+			// this copy and never touch the persistent history.
 			stage4MessagesTry := utils.NewSlice(stage4Messages...)
 			// Create LLM message for incremental search-and-replace mode, or for regular mode
 			if incrModeTries > 0 {
@@ -348,11 +384,20 @@ func Stage4(projectRootDir string,
 			break
 		}
 
-		// Save body to processedFileContents and add record to processedFiles
+		// Save body to processedFileContents and record the completed file in the persistent history
 		if len(fileBodies) > 0 {
 			logger.Debugln("Found output for:", pendingFile)
 			processedFileContents[pendingFile] = fileBodies[0]
-			processedFiles = append(processedFiles, pendingFile)
+
+			request, response := createStage4ChangesDoneMessages(
+				prCfg,
+				cfg,
+				pendingFile,
+				fileBodies[0],
+				logger,
+			)
+
+			stage4Messages = append(stage4Messages, request, response)
 		}
 	}
 
