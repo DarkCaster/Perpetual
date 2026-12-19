@@ -125,8 +125,7 @@ func (m *ErrorMapper) WrapError(err error) error {
 	}
 
 	// Check if already wrapped
-	var stdErr *Error
-	if errors.As(err, &stdErr) {
+	if _, ok := errors.AsType[*Error](err); ok {
 		return err
 	}
 
