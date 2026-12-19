@@ -72,10 +72,13 @@ func TaskAnnotate(targetFiles []string, logger logging.ILogger) []string {
 		llm.GetSimpleRawMessageLogger(perpetualDir)(fmt.Sprintf("=== Annotate task: %s\n\n\n", filePath))
 		logger.Infoln("Creating task summary for:", filePath)
 
+		// Trimming the last cache breakpoint is not applied at this stage, so no breakpoint
+		// marker is projected into the API request either
+		trimLastCacheBreakpoint := false
 		onFailRetriesLeft := max(connector.GetOnFailureRetryLimit(), 1)
 		for ; onFailRetriesLeft >= 0; onFailRetriesLeft-- {
 			// Perform actual query
-			annotationResponse, status, err := connector.Query(false, annotateRequest, annotateSimulatedResponse, fileContentsRequest)
+			annotationResponse, status, err := connector.Query(false, trimLastCacheBreakpoint, annotateRequest, annotateSimulatedResponse, fileContentsRequest)
 			if perfString := connector.GetPerfString(); perfString != "" {
 				logger.Traceln(perfString)
 			}

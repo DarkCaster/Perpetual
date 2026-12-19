@@ -71,11 +71,14 @@ func Stage3(projectRootDir string,
 		var filesToProcessRaw []string
 		var filesToDeleteRaw []string
 		onFailRetriesLeft := max(connector.GetOnFailureRetryLimit(), 1)
+		// Trimming the last cache breakpoint is not applied at this stage, so the last
+		// breakpoint marker stays projected into the API request
+		trimLastCacheBreakpoint := false
 		// Make request and retry on errors
 		for ; onFailRetriesLeft >= 0; onFailRetriesLeft-- {
 			// Request LLM to provide file list that will be modified (or created) while implementing code
 			var status llm.QueryStatus
-			aiResponse, status, err := connector.Query(allowCaching, messages...)
+			aiResponse, status, err := connector.Query(allowCaching, trimLastCacheBreakpoint, messages...)
 			if perfString := connector.GetPerfString(); perfString != "" {
 				logger.Traceln(perfString)
 			}

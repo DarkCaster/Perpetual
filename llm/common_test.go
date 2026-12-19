@@ -3,6 +3,7 @@ package llm
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/DarkCaster/Perpetual/langchaingo/llms"
@@ -170,7 +171,7 @@ func TestRenderMessagesToGenericLangChainFormat(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, _, err := renderMessagesToGenericAILangChainFormat(nil, tc.messages, tc.prefix, tc.suffix)
+			result, _, err := renderMessagesToGenericAILangChainFormat(nil, tc.messages, tc.prefix, tc.suffix, false)
 			if err != nil && tc.err == nil || err == nil && tc.err != nil || (err != nil && tc.err != nil && err.Error() != tc.err.Error()) {
 				t.Errorf("Unexpected error: got %v, want %v", err, tc.err)
 			}
@@ -260,12 +261,134 @@ func TestRenderMessagesWithMappings(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, _, err := renderMessagesToGenericAILangChainFormat(tc.mappings, tc.messages, "", "")
+			result, _, err := renderMessagesToGenericAILangChainFormat(tc.mappings, tc.messages, "", "", false)
 			if err != nil && tc.err == nil || err == nil && tc.err != nil || (err != nil && tc.err != nil && err.Error() != tc.err.Error()) {
 				t.Errorf("Unexpected error: got %v, want %v", err, tc.err)
 			}
 			if !equalMessageContents(result, tc.expected) {
 				t.Errorf("Unexpected result: got %v, want %v", result, tc.expected)
+			}
+		})
+	}
+}
+
+// newCacheBreakpointMessage creates a message with plain text fragment and cache breakpoint marker set
+func newCacheBreakpointMessage(messageType MessageType, text string) Message {
+	message := AddPlainTextFragment(NewMessage(messageType), text)
+	message.CacheBreakpoint = true
+	return message
+}
+
+// Tests for cache breakpoint index collection and the trimLastCacheBreakpoint option
+func TestRenderMessagesCacheBreakpoints(t *testing.T) {
+	testCases := []struct {
+		name                  string
+		messages              []Message
+		trimLastCacheBreakpnt bool
+		expectedIndices       []int
+		err                   error
+	}{
+		{
+			name:                  "no messages",
+			messages:              []Message{},
+			trimLastCacheBreakpnt: false,
+			expectedIndices:       nil,
+			err:                   errors.New("no messages was generated"),
+		},
+		{
+			name: "no cache breakpoints, trimming enabled",
+			messages: []Message{
+				AddPlainTextFragment(NewMessage(UserRequest), "Hello"),
+				AddPlainTextFragment(NewMessage(SimulatedAIResponse), "World"),
+			},
+			trimLastCacheBreakpnt: true,
+			expectedIndices:       nil,
+			err:                   nil,
+		},
+		{
+			name: "cache breakpoints present, trimming disabled",
+			messages: []Message{
+				AddPlainTextFragment(NewMessage(UserRequest), "Hello"),
+				newCacheBreakpointMessage(SimulatedAIResponse, "acknowledged"),
+				AddPlainTextFragment(NewMessage(UserRequest), "File list"),
+				newCacheBreakpointMessage(SimulatedAIResponse, "file list"),
+				AddPlainTextFragment(NewMessage(UserRequest), "Implement"),
+			},
+			trimLastCacheBreakpnt: false,
+			expectedIndices:       []int{1, 3},
+			err:                   nil,
+		},
+		{
+			name: "cache breakpoints present, last one trimmed",
+			messages: []Message{
+				AddPlainTextFragment(NewMessage(UserRequest), "Hello"),
+				newCacheBreakpointMessage(SimulatedAIResponse, "acknowledged"),
+				AddPlainTextFragment(NewMessage(UserRequest), "File list"),
+				newCacheBreakpointMessage(SimulatedAIResponse, "file list"),
+				AddPlainTextFragment(NewMessage(UserRequest), "Implement"),
+			},
+			trimLastCacheBreakpnt: true,
+			expectedIndices:       []int{1},
+			err:                   nil,
+		},
+		{
+			name: "single cache breakpoint trimmed away",
+			messages: []Message{
+				AddPlainTextFragment(NewMessage(UserRequest), "Hello"),
+				newCacheBreakpointMessage(SimulatedAIResponse, "file contents"),
+			},
+			trimLastCacheBreakpnt: true,
+			expectedIndices:       []int{},
+			err:                   nil,
+		},
+		{
+			name: "cache breakpoints on raw text response messages",
+			messages: []Message{
+				{Type: UserRequest, Fragments: []Fragment{{Type: PlainTextFragment, Contents: "desc"}}},
+				SetRawResponse(newCacheBreakpointMessage(SimulatedAIResponse, ""), "desc acknowledged"),
+				newCacheBreakpointMessage(UserRequest, "index"),
+				newCacheBreakpointMessage(UserRequest, "file"),
+			},
+			trimLastCacheBreakpnt: false,
+			expectedIndices:       []int{1, 2, 3},
+			err:                   nil,
+		},
+		{
+			name: "cache breakpoints on raw text response messages with trimming",
+			messages: []Message{
+				{Type: UserRequest, Fragments: []Fragment{{Type: PlainTextFragment, Contents: "desc"}}},
+				SetRawResponse(newCacheBreakpointMessage(SimulatedAIResponse, ""), "desc acknowledged"),
+				newCacheBreakpointMessage(UserRequest, "index"),
+				newCacheBreakpointMessage(UserRequest, "file"),
+			},
+			trimLastCacheBreakpnt: true,
+			expectedIndices:       []int{1, 2},
+			err:                   nil,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Keep a snapshot of the source messages, so we can assert that trimming never
+			// mutates the caller's message history
+			snapshot := utils.NewSlice(tc.messages...)
+
+			result, indices, err := renderMessagesToGenericAILangChainFormat(nil, tc.messages, "", "", tc.trimLastCacheBreakpnt)
+			if err != nil && tc.err == nil || err == nil && tc.err != nil || (err != nil && tc.err != nil && err.Error() != tc.err.Error()) {
+				t.Errorf("Unexpected error: got %v, want %v", err, tc.err)
+			}
+			if !slices.Equal(indices, tc.expectedIndices) {
+				t.Errorf("Unexpected cache breakpoint indices: got %v, want %v", indices, tc.expectedIndices)
+			}
+			if err == nil && len(result) != len(tc.messages) {
+				t.Errorf("Unexpected messages count: got %d, want %d", len(result), len(tc.messages))
+			}
+			// Message history must stay untouched by the trimming logic
+			for i := range snapshot {
+				if snapshot[i].CacheBreakpoint != tc.messages[i].CacheBreakpoint {
+					t.Errorf("Cache breakpoint marker of source message #%d was modified: got %v, want %v",
+						i, tc.messages[i].CacheBreakpoint, snapshot[i].CacheBreakpoint)
+				}
 			}
 		})
 	}

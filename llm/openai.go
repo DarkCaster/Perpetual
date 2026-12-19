@@ -478,7 +478,7 @@ func (p *OpenAILLMConnector) CreateEmbeddings(mode EmbedMode, tag, content strin
 
 var openAIModelDateRegexp = regexp.MustCompile(`.*\-([0-9]*\-[0-9]*\-[0-9]*)$`)
 
-func (p *OpenAILLMConnector) Query(allowCaching bool, messages ...Message) (string, QueryStatus, error) {
+func (p *OpenAILLMConnector) Query(allowCaching bool, trimLastCacheBreakpoint bool, messages ...Message) (string, QueryStatus, error) {
 	if len(messages) < 1 {
 		return "", QueryInitFailed, errors.New("no prompts to query")
 	}
@@ -586,7 +586,7 @@ func (p *OpenAILLMConnector) Query(allowCaching bool, messages ...Message) (stri
 		llms.MessageContent{Role: llms.ChatMessageTypeSystem, Parts: []llms.ContentPart{llms.TextContent{Text: systemPrompt}}})
 
 	// Convert messages to send into LangChain format
-	convertedMessages, cacheBreakpointIndices, err := renderMessagesToGenericAILangChainFormat(p.FilesToMdLangMappings, messages, "", "")
+	convertedMessages, cacheBreakpointIndices, err := renderMessagesToGenericAILangChainFormat(p.FilesToMdLangMappings, messages, "", "", trimLastCacheBreakpoint)
 	if err != nil {
 		return "", QueryInitFailed, err
 	}

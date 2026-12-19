@@ -115,6 +115,12 @@ func Stage4(projectRootDir string,
 			break
 		}
 
+		// If this is the last file left to process, the current request will not be followed by
+		// any other one, so the newest cache breakpoint written by it could never be read back.
+		// Trim it to avoid paying for an useless cache-write. This does not affect the persistent
+		// message history, where breakpoint markers stay intact.
+		trimLastCacheBreakpoint := len(otherFiles) < 1 && len(targetFiles) < 1
+
 		logger.Infoln(pendingFile)
 
 		// Create prompt from stage4ProcessFilePromptTemplate
@@ -188,7 +194,7 @@ func Stage4(projectRootDir string,
 			for continueGeneration && !fileRetry {
 				// Run query
 				continueGeneration = false
-				aiResponse, status, err := connector.Query(allowCaching, stage4MessagesTry...)
+				aiResponse, status, err := connector.Query(allowCaching, trimLastCacheBreakpoint, stage4MessagesTry...)
 				if perfString := connector.GetPerfString(); perfString != "" {
 					logger.Traceln(perfString)
 				}

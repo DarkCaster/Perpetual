@@ -154,6 +154,9 @@ func Stage2(
 	onFailRetriesLeft := max(connector.GetOnFailureRetryLimit(), 1)
 	// allow explicit caching only if allowed with minimum repetitions: later stages can use different models or providers and cannot benefit from caching at this stage
 	allowCaching := connector.GetMinPrefixRepsForCaching() <= 1
+	// Trimming the last cache breakpoint is not applied at this stage, so the last
+	// breakpoint marker stays projected into the API request
+	trimLastCacheBreakpoint := false
 	for ; onFailRetriesLeft >= 0; onFailRetriesLeft-- {
 		// Work with a copy of message-chain, to discard it on full retry, append it with temporary response on partial answer
 		messagesTry := utils.NewSlice(realMessages...)
@@ -165,7 +168,7 @@ func Stage2(
 		for continueGeneration && !fileRetry {
 			// Run query
 			continueGeneration = false
-			aiResponse, status, err := connector.Query(allowCaching, messagesTry...)
+			aiResponse, status, err := connector.Query(allowCaching, trimLastCacheBreakpoint, messagesTry...)
 			if perfString := connector.GetPerfString(); perfString != "" {
 				logger.Traceln(perfString)
 			}

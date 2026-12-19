@@ -133,7 +133,18 @@ func validateRequestSize(requestSize, limit int) error {
 	return nil
 }
 
-func renderMessagesToGenericAILangChainFormat(filesToMdLangMappings utils.TextMatcher[string], messages []Message, msgPrefix, msgSuffix string) ([]llms.MessageContent, []int, error) {
+// renderMessagesToGenericAILangChainFormat converts internal messages into the
+// langchaingo format and returns the list of cache breakpoint indices.
+//
+// When trimLastCacheBreakpoint is true, the last cache breakpoint index is
+// removed from the returned list, so no cache breakpoint marker will be
+// projected into the outgoing API request. This is used when the current
+// request is known to be the last one: writing the newest stable prefix segment
+// into the cache is paid for right now, but it can only be reused by a
+// subsequent request, which will never happen, so the cache-write is a pure
+// expense. The original messages are never modified, so the caller keeps its own
+// persistent message history intact.
+func renderMessagesToGenericAILangChainFormat(filesToMdLangMappings utils.TextMatcher[string], messages []Message, msgPrefix, msgSuffix string, trimLastCacheBreakpoint bool) ([]llms.MessageContent, []int, error) {
 	var cacheBreakpointIndices []int
 	var result []llms.MessageContent
 	for i, message := range messages {
@@ -236,11 +247,15 @@ func renderMessagesToGenericAILangChainFormat(filesToMdLangMappings utils.TextMa
 	if len(result) < 1 {
 		return result, cacheBreakpointIndices, errors.New("no messages was generated")
 	}
+	// Drop the last cache breakpoint so it is not placed into the outgoing request
+	if trimLastCacheBreakpoint && len(cacheBreakpointIndices) > 0 {
+		cacheBreakpointIndices = cacheBreakpointIndices[:len(cacheBreakpointIndices)-1]
+	}
 	return result, cacheBreakpointIndices, nil
 }
 
 func RenderMessagesToAIStrings(filesToMdLangMappings utils.TextMatcher[string], messages []Message) ([]string, error) {
-	messageContents, _, err := renderMessagesToGenericAILangChainFormat(filesToMdLangMappings, messages, "", "")
+	messageContents, _, err := renderMessagesToGenericAILangChainFormat(filesToMdLangMappings, messages, "", "", false)
 	if err != nil {
 		return nil, err
 	}

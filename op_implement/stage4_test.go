@@ -412,3 +412,86 @@ func TestStage4CompletedFilesHistory(t *testing.T) {
 		t.Fatalf("final rendered count = %d, want %d", len(previousRendered), len(history))
 	}
 }
+
+// TestStage4TrimsLastBreakpointOnlyAtRequestTime verifies the manual prefix caching optimization:
+// when the last pending file is processed, the newest cache breakpoint of the persistent history
+// must stay intact and is only suppressed while rendering the outgoing API request. Dropping the
+// marker from the persistent history itself would corrupt caching for any future request built on
+// top of that history.
+func TestStage4TrimsLastBreakpointOnlyAtRequestTime(t *testing.T) {
+	projectCfg, opCfg := newStage4TestConfigs()
+	logger := &stage4TestLogger{}
+
+	completedFiles := []struct {
+		name     string
+		contents string
+	}{
+		{name: "a.go", contents: "package a\n\nfunc A() {}\n"},
+		{name: "b.go", contents: "package b\n\nfunc B() {}\n"},
+		{name: "c.go", contents: "package c\n\nfunc C() {}\n"},
+	}
+
+	history := utils.NewSlice(
+		llm.AddPlainTextFragment(llm.NewMessage(llm.UserRequest), "PREFIX"),
+	)
+	history[len(history)-1].CacheBreakpoint = true
+
+	// Mirror the pending-file selection loop of stage4 to reproduce the
+	// trimLastCacheBreakpoint decision for each processed file
+	remaining := utils.NewSlice(completedFiles...)
+	var trimDecisions []bool
+	for len(remaining) > 0 {
+		pendingFile := remaining[0]
+		remaining = remaining[1:]
+		// The current request is the final one only when no pending files are left
+		trimDecisions = append(trimDecisions, len(remaining) < 1)
+
+		request, response := createStage4ChangesDoneMessages(
+			projectCfg,
+			opCfg,
+			pendingFile.name,
+			pendingFile.contents,
+			logger,
+		)
+		history = append(history, request, response)
+	}
+
+	// Exactly one file must be recognized as the final one
+	finalFileCount := 0
+	for _, trimmed := range trimDecisions {
+		if trimmed {
+			finalFileCount++
+		}
+	}
+	if finalFileCount != 1 {
+		t.Fatalf("final file detection count = %d, want 1 (decisions: %v)", finalFileCount, trimDecisions)
+	}
+	if trimDecisions[len(trimDecisions)-1] != true {
+		t.Errorf("last processed file was not detected as final one: %v", trimDecisions)
+	}
+
+	// Persistent history keeps one cache breakpoint per completed file plus the inherited one,
+	// even for the final file, whose marker is trimmed only at request rendering time
+	breakpoints := 0
+	for _, message := range history {
+		if message.CacheBreakpoint {
+			breakpoints++
+		}
+	}
+	wantBreakpoints := 1 + len(completedFiles)
+	if breakpoints != wantBreakpoints {
+		t.Errorf("persistent history cache breakpoint count = %d, want %d", breakpoints, wantBreakpoints)
+	}
+
+	// The final completed-file response must still carry its own breakpoint marker
+	finalResponse := history[len(history)-1]
+	if finalResponse.Type != llm.SimulatedAIResponse {
+		t.Fatalf("final appended message type = %d, want %d (SimulatedAIResponse)", finalResponse.Type, llm.SimulatedAIResponse)
+	}
+	if !finalResponse.CacheBreakpoint {
+		t.Errorf("cache breakpoint marker of the final completed-file response was removed from the persistent history")
+	}
+	if fragment, found := findFileFragment(finalResponse); !found || fragment.FileName != completedFiles[len(completedFiles)-1].name {
+		t.Errorf("final completed-file fragment mismatch: found = %v, want %q", found, completedFiles[len(completedFiles)-1].name)
+	}
+}

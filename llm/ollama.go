@@ -655,7 +655,10 @@ func (p *OllamaLLMConnector) GrowContextSize() {
 	}
 }
 
-func (p *OllamaLLMConnector) Query(allowCaching bool, messages ...Message) (string, QueryStatus, error) {
+// Ollama provider has no support for manual prefix caching, so both allowCaching and
+// trimLastCacheBreakpoint parameters are accepted only for interface compatibility and are
+// intentionally ignored here.
+func (p *OllamaLLMConnector) Query(allowCaching bool, trimLastCacheBreakpoint bool, messages ...Message) (string, QueryStatus, error) {
 	p.PerfString = ""
 
 	if len(messages) < 1 {
@@ -742,7 +745,8 @@ func (p *OllamaLLMConnector) Query(allowCaching bool, messages ...Message) (stri
 		llms.MessageContent{Role: llms.ChatMessageTypeSystem, Parts: []llms.ContentPart{llms.TextContent{Text: p.SystemPromptPrefix + p.SystemPrompt + p.SystemPromptSuffix}}})
 
 	// Convert messages to send into LangChain format
-	convertedMessages, _, err := renderMessagesToGenericAILangChainFormat(p.FilesToMdLangMappings, messages, p.UserPromptPrefix, p.UserPromptSuffix)
+	// Cache breakpoints are not used at all by the ollama provider, so trimming is not applicable
+	convertedMessages, _, err := renderMessagesToGenericAILangChainFormat(p.FilesToMdLangMappings, messages, p.UserPromptPrefix, p.UserPromptSuffix, false)
 	if err != nil {
 		return "", QueryInitFailed, err
 	}

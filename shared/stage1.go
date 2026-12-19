@@ -127,8 +127,11 @@ func Stage1(
 	// Perform LLM query
 	var filesForReviewRaw []string
 	onFailRetriesLeft := max(connector.GetOnFailureRetryLimit(), 1)
+	// Trimming the last cache breakpoint is not applied at this stage, so the last
+	// breakpoint marker stays projected into the API request
+	trimLastCacheBreakpoint := false
 	for ; onFailRetriesLeft >= 0; onFailRetriesLeft-- {
-		aiResponse, status, err := connector.Query(safeForCaching, messages...)
+		aiResponse, status, err := connector.Query(safeForCaching, trimLastCacheBreakpoint, messages...)
 		if perfString := connector.GetPerfString(); perfString != "" {
 			logger.Traceln(perfString)
 		}

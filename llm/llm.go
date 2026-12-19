@@ -50,7 +50,12 @@ type LLMConnector interface {
 	CreateEmbeddings(mode EmbedMode, tag, content string) ([][]float32, QueryStatus, error)
 	GetEmbedScoreThreshold() float32
 	// Generate text messages
-	Query(allowCaching bool, messages ...Message) (string, QueryStatus, error)
+	// trimLastCacheBreakpoint suppresses the last cache breakpoint marker in the outgoing API
+	// request. It should be set to true when the current request is known to be the final one:
+	// writing the newest stable prefix segment into the cache is paid for immediately, but it can
+	// only be reused by a subsequent request, which will never happen, so such a cache-write is a
+	// pure expense. This option works independently of the GetMinPrefixRepsForCaching mechanism.
+	Query(allowCaching bool, trimLastCacheBreakpoint bool, messages ...Message) (string, QueryStatus, error)
 	GetMinPrefixRepsForCaching() int
 	GetCachingEnabled() bool
 	// When response bumps max token limit, try to continue generating next segment, until reaching this limit

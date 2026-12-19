@@ -651,7 +651,7 @@ func (p *GenericLLMConnector) CreateEmbeddings(mode EmbedMode, tag, content stri
 	return embeddings, QueryOk, nil
 }
 
-func (p *GenericLLMConnector) Query(allowCaching bool, messages ...Message) (string, QueryStatus, error) {
+func (p *GenericLLMConnector) Query(allowCaching bool, trimLastCacheBreakpoint bool, messages ...Message) (string, QueryStatus, error) {
 	if len(messages) < 1 {
 		return "", QueryInitFailed, errors.New("no prompts to query")
 	}
@@ -696,7 +696,7 @@ func (p *GenericLLMConnector) Query(allowCaching bool, messages ...Message) (str
 		llms.MessageContent{Role: llms.ChatMessageTypeSystem, Parts: []llms.ContentPart{llms.TextContent{Text: p.SystemPromptPrefix + p.SystemPrompt + p.SystemPromptSuffix}}})
 
 	// Convert messages to send into LangChain format
-	convertedMessages, cacheBreakpointIndices, err := renderMessagesToGenericAILangChainFormat(p.FilesToMdLangMappings, messages, p.UserPromptPrefix, p.UserPromptSuffix)
+	convertedMessages, cacheBreakpointIndices, err := renderMessagesToGenericAILangChainFormat(p.FilesToMdLangMappings, messages, p.UserPromptPrefix, p.UserPromptSuffix, trimLastCacheBreakpoint)
 	if err != nil {
 		return "", QueryInitFailed, err
 	}

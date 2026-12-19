@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/DarkCaster/Perpetual/langchaingo/llms"
+	"github.com/DarkCaster/Perpetual/utils"
 )
 
 func TestCalculateRequestSize(t *testing.T) {
@@ -104,6 +105,7 @@ func TestCalculateRequestSizeFromRenderedMessages(t *testing.T) {
 		sourceMessages,
 		"",
 		"",
+		false,
 	)
 	if err != nil {
 		t.Fatalf("renderMessagesToGenericAILangChainFormat() returned error: %v", err)
@@ -125,6 +127,45 @@ func TestCalculateRequestSizeFromRenderedMessages(t *testing.T) {
 	const expected = 8
 	if actual := calculateRequestSize(messages); actual != expected {
 		t.Fatalf("calculateRequestSize() = %d, want %d", actual, expected)
+	}
+}
+
+// Trimming the last cache breakpoint must not alter the outgoing text content, so the
+// calculated request size stays the same with and without trimming.
+func TestCacheBreakpointTrimmingDoesNotAffectRequestSize(t *testing.T) {
+	sourceMessages := []Message{
+		AddPlainTextFragment(NewMessage(UserRequest), "description"),
+		func() Message {
+			message := AddPlainTextFragment(NewMessage(SimulatedAIResponse), "description acknowledged")
+			message.CacheBreakpoint = true
+			return message
+		}(),
+		AddFileFragment(NewMessage(UserRequest), "main.go", "package main\n", utils.TagPair{Left: "<filename>", Right: "</filename>"}),
+	}
+
+	untrimmed, untrimmedIndices, err := renderMessagesToGenericAILangChainFormat(nil, sourceMessages, "", "", false)
+	if err != nil {
+		t.Fatalf("renderMessagesToGenericAILangChainFormat() returned error: %v", err)
+	}
+	trimmed, trimmedIndices, err := renderMessagesToGenericAILangChainFormat(nil, sourceMessages, "", "", true)
+	if err != nil {
+		t.Fatalf("renderMessagesToGenericAILangChainFormat() returned error: %v", err)
+	}
+
+	if len(untrimmedIndices) != 1 {
+		t.Fatalf("untrimmed cache breakpoint indices = %v, want 1 element", untrimmedIndices)
+	}
+	if len(trimmedIndices) != 0 {
+		t.Fatalf("trimmed cache breakpoint indices = %v, want empty list", trimmedIndices)
+	}
+
+	untrimmedSize := calculateRequestSize(untrimmed)
+	trimmedSize := calculateRequestSize(trimmed)
+	if untrimmedSize != trimmedSize {
+		t.Fatalf("request size differs after trimming: untrimmed = %d, trimmed = %d", untrimmedSize, trimmedSize)
+	}
+	if !equalMessageContents(untrimmed, trimmed) {
+		t.Fatal("rendered message contents differ after trimming the last cache breakpoint")
 	}
 }
 

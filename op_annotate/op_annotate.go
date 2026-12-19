@@ -358,10 +358,13 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 
 			onFailRetriesLeft := max(connector.GetOnFailureRetryLimit(), 1)
 			allowCaching := len(fileGroup) >= connector.GetMinPrefixRepsForCaching()
+			// Trimming the last cache breakpoint is not applied at this stage, so the last
+			// breakpoint marker stays projected into the API request
+			trimLastCacheBreakpoint := false
 			for ; onFailRetriesLeft >= 0; onFailRetriesLeft-- {
 				logger.Infof("%d: %s", i+1, filePath)
 				// Perform actual query, caching may be beneficial if annotating more than 1 file
-				annotationResponse, status, err := connector.Query(allowCaching, messages...)
+				annotationResponse, status, err := connector.Query(allowCaching, trimLastCacheBreakpoint, messages...)
 				if perfString := connector.GetPerfString(); perfString != "" {
 					logger.Traceln(perfString)
 				}
