@@ -27,9 +27,9 @@ LLM settings are read from environment variables and from `.env` files loaded by
    - Unix/Linux: `$HOME/.config/Perpetual/`
    - Windows: `%AppData%\Roaming\Perpetual\`
 
-You can use the `perpetual onboard` operation to validate the current environment configuration, or to (re)create a system-wide global `.env` configuration for a supported provider with a single command (see `perpetual onboard -m install -p <provider>`).
+You can use the `perpetual onboard` operation to validate the current environment configuration, or to (re)create a system-wide global `.env` configuration for a supported provider with a single command (see `perpetual onboard -m install -p <provider>`). Note that `install` mode first removes **all** existing files in the global config directory, so keep copies of any global settings you want to preserve.
 
-By default, `perpetual init -l <lang>` does **not** create `*.env.example` files. Use the `-ex` flag (`perpetual init -l <lang> -ex`) to generate example files named `*.env.example` in `.perpetual` as a reference. **`*.env.example` files are not loaded** by Perpetual.
+By default, `perpetual project -m init -l <lang>` does **not** create `*.env.example` files. Use the `-ex` flag (`perpetual project -m init -l <lang> -ex`) to generate example files named `*.env.example` in `.perpetual` as a reference. **`*.env.example` files are not loaded** by Perpetual.
 
 ### Key Environment Variables
 
@@ -42,7 +42,7 @@ Use the generated `*.env.example` files as templates. Common settings include:
   - `FALLBACK_TEXT_ENCODING`: Fallback encoding for files that cannot be read as UTF-8/16/32, for example `"windows-1252"`. Encoding names are resolved through `golang.org/x/text/encoding/ianaindex`.
 
 - **Provider Selection**
-  - `LLM_PROVIDER`: Default provider profile, e.g. `openai`, `anthropic`, `ollama`, or `generic`.
+  - `LLM_PROVIDER`: Default provider profile. Supported values are `anthropic`, `openai`, and `generic`. Local Ollama instances, Azure OpenAI, and other OpenAI-compatible services must be used through the `generic` provider.
   - `LLM_PROVIDER_OP_<OPERATION>`: Operation- or stage-specific provider override.
 
   Operation names are uppercased internally. Examples:
@@ -57,22 +57,25 @@ Use the generated `*.env.example` files as templates. Common settings include:
   - `LLM_PROVIDER_OP_EXPLAIN_STAGE1`
   - `LLM_PROVIDER_OP_EXPLAIN_STAGE2`
 
-  You can append a numeric profile suffix to a provider name, for example `ollama1` or `generic2`. This makes Perpetual read settings from prefixes such as `OLLAMA1_` or `GENERIC2_`.
+  You can append a numeric profile suffix to a provider name, for example `generic2` or `openai1`. This makes Perpetual read settings from prefixes such as `GENERIC2_` or `OPENAI1_`.
 
 - **Authentication**  
   Options depend on the selected provider:
-  - `<PROFILE>_API_KEY`: API key for providers that use this convention.
-  - `<PROFILE>_AUTH`: API key, bearer token, or `login:password`.
-  - `<PROFILE>_AUTH_TYPE`: `"Bearer"` or `"Basic"` where supported.
+  - `<PROFILE>_AUTH`: Preferred name for the credential — an API key, a bearer token, or `login:password`.
+  - `<PROFILE>_API_KEY`: Accepted alternative for the `anthropic` and `openai` profiles (`<PROFILE>_AUTH` is checked first).
+  - `<PROFILE>_AUTH_TYPE`: Only used by the `generic` profile: `"Bearer"` (default) or `"Basic"`.
+  - `GENERIC_BASE_URL`: Base URL of the OpenAI-compatible endpoint. It is **required** for the generic profile; `OPENAI_BASE_URL` and `ANTHROPIC_BASE_URL` are optional overrides.
 
 - **Model Selection**
   - `<PROFILE>_MODEL`: Default model name.
   - `<PROFILE>_MODEL_OP_<OPERATION>`: Model override for a specific operation or stage.
-  - Embedding operations usually require an explicit `<PROFILE>_MODEL_OP_EMBED` value. Anthropic does not provide embedding support in Perpetual.
+  - Embedding operations require an explicit `<PROFILE>_MODEL_OP_EMBED` value; the generic `<PROFILE>_MODEL` fallback is not used for them. Anthropic does not provide embedding support in Perpetual.
 
 - **Common Generation Parameters**
   - `<PROFILE>_MAX_TOKENS`: Default maximum output tokens.
   - `<PROFILE>_MAX_TOKENS_OP_<OPERATION>`: Operation-specific maximum output tokens.
+  - `<PROFILE>_MAX_REQUEST_SIZE`: Maximum request size in characters, calculated as the sum of all text content sent to the LLM. Unset or `0` disables the safeguard.
+  - `<PROFILE>_MAX_REQUEST_SIZE_OP_<OPERATION>`: Operation-specific request size limit.
   - `<PROFILE>_MAX_TOKENS_SEGMENTS`: Maximum number of continuation segments when an operation supports continuing after token limit.
   - `<PROFILE>_ON_FAIL_RETRIES`: Default retry count for failed LLM calls.
   - `<PROFILE>_ON_FAIL_RETRIES_OP_<OPERATION>`: Operation-specific retry count.
@@ -80,31 +83,32 @@ Use the generated `*.env.example` files as templates. Common settings include:
   - `<PROFILE>_TEMPERATURE_OP_<OPERATION>`: Operation-specific sampling temperature.
   - `<PROFILE>_TOP_P`, `<PROFILE>_TOP_K`, `<PROFILE>_SEED`, `<PROFILE>_REPEAT_PENALTY`, `<PROFILE>_FREQ_PENALTY`, `<PROFILE>_PRESENCE_PENALTY`: Provider-dependent tuning options where supported.
 
+  If a request reaches or exceeds the configured request size limit, Perpetual aborts the operation instead of retrying, because resending the same request cannot fix the problem.
+
 - **Streaming**
   - `<PROFILE>_ENABLE_STREAMING`
   - `<PROFILE>_ENABLE_STREAMING_OP_<OPERATION>`
 
-  Streaming support is provider- and model-dependent. OpenAI and Generic providers expose streaming controls. Ollama uses streaming internally for response handling.
+  Streaming support is provider- and model-dependent. For the generic profile, `0` (default) disables streaming and `1` enables it. For the OpenAI profile, `0` disables streaming, a positive number enables it, and a negative or unset value uses a model-specific setting.
 
 - **Incremental File-Change Mode**
-  - `<PROFILE>_INCRMODE_SUPPORT`: Enables or disables incremental search-and-replace file modification mode.
+  - `<PROFILE>_INCRMODE_SUPPORT`: Enables or disables incremental search-and-replace file modification mode (on by default)
   - `<PROFILE>_INCRMODE_SUPPORT_OP_<OPERATION>`: Operation-specific override.
   - `<PROFILE>_INCRMODE_RETRIES`: Number of retries for applying incremental changes before falling back to full-file generation.
 
 - **Reasoning / Thinking Options**
-  - Anthropic: `<PROFILE>_THINK_TOKENS` and `<PROFILE>_THINK_TOKENS_OP_<OPERATION>`. The value can be a numeric token budget or an adaptive effort level (for example `low`, `medium`, `high`) for models that support adaptive thinking.
-  - Ollama: `<PROFILE>_THINK` and `<PROFILE>_THINK_OP_<OPERATION>`.
+  - Anthropic: `<PROFILE>_THINK_TOKENS` and `<PROFILE>_THINK_TOKENS_OP_<OPERATION>`. The value can be a numeric token budget (`> 0` enables thinking with that budget), a string effort level (for example `low`, `medium`, `high`, `xhigh`, `max`) for models that support adaptive thinking, or the special value `disabled` to explicitly turn thinking off. A numeric value below `1` removes the `thinking` parameter from the request.
   - OpenAI/Generic: `<PROFILE>_REASONING_EFFORT` and `<PROFILE>_REASONING_EFFORT_OP_<OPERATION>` where supported by the provider and model.
-  - Generic/Ollama response filtering: `<PROFILE>_THINK_RX_L`, `<PROFILE>_THINK_RX_R`, `<PROFILE>_OUT_RX_L`, and `<PROFILE>_OUT_RX_R`, with operation-specific variants, can be used to remove or extract parts of responses from models that include reasoning markup in plain text.
+  - Generic response filtering: `<PROFILE>_THINK_RX_L`, `<PROFILE>_THINK_RX_R`, `<PROFILE>_OUT_RX_L`, and `<PROFILE>_OUT_RX_R`, with operation-specific variants, can be used to remove or extract parts of responses from models that include reasoning markup in plain text.
 
 - **System Prompt Role**
-  - `<PROFILE>_SYSPROMPT_ROLE`: Controls how the system prompt is sent for providers/models that need it.
-  - Supported values are provider-dependent. Generic supports `system`, `developer`, and `user`; Ollama supports `system` and `user`.
+  - `<PROFILE>_SYSPROMPT_ROLE`: Only read by the generic profile. Supported values are `system` (default), `developer`, and `user`. When `user` is selected, the system prompt is converted into a user query plus an assistant acknowledgment message pair.
+  - The OpenAI profile does not expose this setting; the connector converts the system prompt automatically depending on the detected model family.
 
 - **Prompt Prefixes and Suffixes**
   - `<PROFILE>_SYSTEM_PFX`, `<PROFILE>_SYSTEM_SFX`
   - `<PROFILE>_USER_PFX`, `<PROFILE>_USER_SFX`
-  - Operation-specific variants are also supported with `_OP_<OPERATION>` where implemented.
+  - Only implemented for the generic profile. Operation-specific variants are also supported with `_OP_<OPERATION>`.
 
 - **Embedding Settings**
   - `<PROFILE>_EMBED_DOC_CHUNK_SIZE`
@@ -116,21 +120,29 @@ Use the generated `*.env.example` files as templates. Common settings include:
   - `<PROFILE>_EMBED_DOC_PREFIX`
   - `<PROFILE>_EMBED_SEARCH_PREFIX`
 
+  Chunk sizes are measured in characters, not tokens, and are highly model-dependent. The overlap values must be smaller than their corresponding chunk sizes. Chunk size, overlap, dimensions, and score threshold are supported by both the OpenAI and generic profiles; the query prefixes are supported by the generic profile only.
+
+- **Prompt Caching**
+  - `<PROFILE>_CACHE`
+  - `<PROFILE>_CACHE_OP_<OPERATION>`
+  - `<PROFILE>_CACHE_MINREPS`: Minimum number of equal message-history/prefix repetitions before caching becomes effective. Default is `2`.
+
+  Allowed values of `<PROFILE>_CACHE`:
+  - Anthropic: unset or `0` — do not modify API requests (caching is left at provider defaults); `1` — explicit caching with breakpoints and a 5-minute TTL; `2` — force implicit caching; any other value — explicit caching with that value used as the cache-control TTL (for example `1h`).
+  - OpenAI/Generic: unset or `0` — do not modify API requests (implicit caching may still apply); `-1` — declare explicit caching without setting breakpoints, which effectively disables it; `1` — explicit caching with breakpoints; any other value — explicit caching with breakpoints and that value used as TTL.
+
+  Explicit caching is only enabled when the number of repeated identical prefixes reaches `<PROFILE>_CACHE_MINREPS`.
+
 - **Provider-Specific Request Options**
   - Generic provider:
-    - `GENERIC_MAXTOKENS_FORMAT`: Selects old or new max-token request field format.
+    - `GENERIC_MAXTOKENS_FORMAT`: Selects old (`max_tokens`) or new (`max_completion_tokens`) max-token request field format.
     - `GENERIC_API_VERSION`: Adds an `api-version` URL query parameter where needed.
     - `GENERIC_ADD_JSON`: Injects an additional JSON object into outgoing requests.
   - OpenAI provider:
     - `OPENAI_SERVICE_TIER`
-    - `OPENAI_SERVICE_TIER_FALLBACK`
-  - Ollama provider:
-    - `OLLAMA_CONTEXT_SIZE`
-    - `OLLAMA_CONTEXT_SIZE_OP_<OPERATION>`
-    - `OLLAMA_CONTEXT_SIZE_LIMIT`
-    - `OLLAMA_CONTEXT_MULT`
-    - `OLLAMA_CONTEXT_ESTIMATE_MULT`
-    - `OLLAMA_CONTEXT_MULT_MIN`
+    - `OPENAI_SERVICE_TIER_FALLBACK`: Fallback service tier activated automatically after eligible failures (HTTP 429, 500, 501, 502, 503, 520, or an unexpected finish reason).
+  - Anthropic provider:
+    - `ANTHROPIC_THINK_TOKENS`, `ANTHROPIC_TOP_K`, `ANTHROPIC_TOP_P` and their operation-specific variants.
 
 Refer to the comments within the generated `*.env.example` files for provider-specific defaults and additional options. You may create a single `.env` file or multiple `.env` files with settings for the providers you use.
 
@@ -157,15 +169,15 @@ Perpetual validates these JSON files against built-in templates when loading the
 
 ### Generated and Ignored Runtime Files
 
-`perpetual init` creates a `.gitignore` inside `.perpetual` that ignores runtime and sensitive files such as:
+`perpetual project -m init` creates a `.gitignore` inside `.perpetual` that ignores runtime and sensitive files such as:
 
 - `*.env`
 - `.annotations.json`
 - `.embeddings.msgpack`
 - `.perpetual.lock` (lockfile used to prevent running multiple instances at the same time for a single project)
-- `.message_log.txt*`
+- `.message_log.txt*` (raw LLM message log and its rotated copies)
 - `.stash`
-- the `implement` operation's intermediate step-by-step state file (created only by `implement -p start` and consumed by `implement -p finish`)
+- `.implement_state.json` (the `implement` operation's intermediate step-by-step state file, created only by `implement -p start` and consumed by `implement -p finish`)
 
 The operation JSON files and `project.json` are intended to be project configuration and are normally suitable for version control. Review `description.md` before committing it, because it may contain project-specific or sensitive context.
 
@@ -195,7 +207,7 @@ File path regular expressions are matched against project-root-relative paths. F
 - `medium_context_saving_random_percent`: Percentage of randomized files in medium context-saving mode, calculated relative to the selected set.
 - `high_context_saving_select_percent`: Percentage of files to preselect in high context-saving mode.
 - `high_context_saving_random_percent`: Percentage of randomized files in high context-saving mode, calculated relative to the selected set.
-- `files_incremental_mode_min_length`: 2D array of `[pattern, min_length]` records defining when incremental file-change mode may be used for a matching file.
+- `files_incremental_mode_min_length`: 2D array of `[pattern, min_length]` records. Incremental file-change mode is only used for files that match a pattern and are at least that many characters long.
 - `files_incremental_mode_rx`: Regex patterns for parsing incremental search-and-replace blocks. The default format uses `SEARCH>>>`, `<<<REPLACE>>>`, and `<<<DONE`.
 
 The `delete_tags` and `delete_tags_rx` entries support the file deletion feature of the `implement` operation, which is useful for refactoring or cleanup tasks. During the planning stage, the LLM can request files to be deleted using the delete tags, and generated stashes record and apply deleted file states.
@@ -230,7 +242,7 @@ Partial example excerpt:
 }
 ```
 
-This is only an excerpt. A real `project.json` must include all keys required by the template generated by `perpetual init`.
+This is only an excerpt. A real `project.json` must include all keys required by the template generated by `perpetual project -m init`.
 
 ### Context-Saving Modes
 
@@ -280,7 +292,7 @@ Annotation configuration includes:
 Implementation configuration includes prompts and parsing settings for the implementation workflow:
 
 - `implement_comments_rx`: Regex patterns used to find `###IMPLEMENT###` task comments.
-- `filename_embed_rx`: Regex used to replace the filename placeholder in stage 4 prompts.
+- `filename_embed_rx`: Tag used to substitute the target filename into stage 4 prompts.
 
 Stage 1 file-selection prompts:
 
@@ -306,7 +318,6 @@ Stage 3 file-modification list prompts:
 Stage 4 code generation prompts:
 
 - `stage4_changes_done_prompt`
-- `stage4_changes_done_response`
 - `stage4_process_prompt`
 - `stage4_continue_prompt`
 - `stage4_process_incremental_prompt`
@@ -317,7 +328,7 @@ The `implement` operation selects its operation mode with the `-m` flag:
 - `-m comment`: Generate code marked with `###IMPLEMENT###` comments in the source code. This mode always uses planning and can affect any project files, using the `stage1_analysis_prompt` and `stage2_reasonings_*` prompts.
 - `-m comment-fast`: Generate code marked with `###IMPLEMENT###` comments, but only modifies files that contain those comments and skips the planning stages (stage 2 and 3), using the `stage2_noplanning_*` prompts.
 
-Regardless of the selected mode (except `comment-fast`, where it is unavailable), the `-p` flag (`start`/`finish`) controls managed step-by-step execution: `-p start` performs the analysis/planning stages and saves an intermediate state for later completion, while `-p finish` resumes from that saved state and performs the actual code-generation stage.
+Regardless of the selected mode (except `comment-fast`, where it is unavailable), the `-p` flag (`start`/`finish`) controls managed step-by-step execution: `-p start` performs the analysis/planning stages, saves an intermediate state, and optionally writes a Markdown report of the planned changes (via the `-o` flag), while `-p finish` resumes from that saved state and performs the actual code-generation stage.
 
 #### `op_doc.json`
 
@@ -367,5 +378,5 @@ Report configuration includes:
 - Commit `project.json` and `op_*.json` files so all contributors use the same prompts, filters, and parsing rules.
 - Do not commit real `.env` files.
 - Review `description.md` before committing it, especially if it contains sensitive project details.
-- Use the generated `*.env.example` files (created with `perpetual init -l <lang> -ex`) as references, but keep provider credentials and local model settings in `.env` files.
+- Use the generated `*.env.example` files (created with `perpetual project -m init -l <lang> -ex`) as references, but keep provider credentials and local model settings in `.env` files.
 - You can customize prompts, regexes, and file filters to fit your project, but keep the required JSON keys intact because Perpetual rejects missing or extra keys during config loading.
