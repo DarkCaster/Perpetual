@@ -12,11 +12,6 @@ var envExampleCatalog = []EnvExampleFile{
 		Content:  dotEnvExample,
 	},
 	{
-		Filename: ollamaEnvExampleFileName,
-		Content:  ollamaEnvExample,
-		Provider: "ollama",
-	},
-	{
 		Filename: openAiEnvExampleFileName,
 		Content:  openAiEnvExample,
 		Provider: "openai",

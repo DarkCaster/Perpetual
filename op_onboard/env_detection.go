@@ -18,7 +18,7 @@ type ActiveEnvironment struct {
 	ActiveProviderPrefixes map[string]bool
 }
 
-var providerSpecificEnvRx = regexp.MustCompile(`^(ANTHROPIC|OPENAI|OLLAMA|GENERIC)([0-9]*)_.+`)
+var providerSpecificEnvRx = regexp.MustCompile(`^(ANTHROPIC|OPENAI|GENERIC)([0-9]*)_.+`)
 
 func DetectActiveEnvironment(logger logging.ILogger) (*ActiveEnvironment, error) {
 	globalConfigDir, err := utils.FindConfigDir()
@@ -144,7 +144,7 @@ func providerNameToEnvPrefix(provider string) string {
 	}
 
 	switch matches[1] {
-	case "ANTHROPIC", "OPENAI", "OLLAMA", "GENERIC":
+	case "ANTHROPIC", "OPENAI", "GENERIC":
 		return matches[1] + matches[2]
 	default:
 		return ""

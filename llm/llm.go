@@ -126,14 +126,6 @@ func NewLLMConnector(
 			systemPromptAck,
 			filesToMdLangMappings,
 			llmRawMessageLogger)
-	case "OLLAMA":
-		return NewOllamaLLMConnectorFromEnv(
-			subProfile,
-			operation,
-			systemPrompt,
-			systemPromptAck,
-			filesToMdLangMappings,
-			llmRawMessageLogger)
 	case "GENERIC":
 		return NewGenericLLMConnectorFromEnv(
 			subProfile,

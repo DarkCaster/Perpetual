@@ -474,30 +474,6 @@ func TestProviderMaxRequestSizeConfiguration(t *testing.T) {
 			},
 		},
 		{
-			name:       "Ollama",
-			prefix:     "OLLAMA99103",
-			subprofile: "99103",
-			setup: func(t *testing.T, prefix string) {
-				t.Helper()
-				t.Setenv(prefix+"_MODEL", "test-model")
-				t.Setenv(prefix+"_MAX_TOKENS", "1024")
-			},
-			create: func(subprofile string) (int, error) {
-				connector, err := NewOllamaLLMConnectorFromEnv(
-					subprofile,
-					operation,
-					"system prompt",
-					"acknowledgement",
-					nil,
-					nil,
-				)
-				if err != nil {
-					return 0, err
-				}
-				return connector.MaxRequestSize, nil
-			},
-		},
-		{
 			name:       "Generic",
 			prefix:     "GENERIC99104",
 			subprofile: "99104",

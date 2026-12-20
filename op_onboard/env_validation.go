@@ -121,20 +121,6 @@ func validateEnvironment(env *ActiveEnvironment) ([]string, []string, []operatio
 				model = getFirstEnvValue(env, prefix+"_MODEL_OP_"+operation, prefix+"_MODEL")
 			}
 
-		case "OLLAMA":
-			if operation == "EMBED" {
-				model = getFirstEnvValue(env, prefix+"_MODEL_OP_EMBED")
-				if model == "" {
-					// Embeddings are optional, do not fail when embedding model is not configured
-					notices = append(notices, "EMBED: embedding model is not configured, semantic search will be disabled")
-					continue
-				}
-			} else {
-				missing = appendMissingRequired(env, missing, prefix+"_MODEL_OP_"+operation, prefix+"_MODEL")
-				missing = appendMissingRequired(env, missing, prefix+"_MAX_TOKENS_OP_"+operation, prefix+"_MAX_TOKENS")
-				model = getFirstEnvValue(env, prefix+"_MODEL_OP_"+operation, prefix+"_MODEL")
-			}
-
 		case "GENERIC":
 			if operation == "EMBED" {
 				model = getFirstEnvValue(env, prefix+"_MODEL_OP_EMBED")
@@ -183,7 +169,7 @@ func parseProvider(provider string) (string, string, bool) {
 	}
 
 	switch matches[1] {
-	case "ANTHROPIC", "OPENAI", "OLLAMA", "GENERIC":
+	case "ANTHROPIC", "OPENAI", "GENERIC":
 		return matches[1], matches[1] + matches[2], true
 	default:
 		return "", "", false

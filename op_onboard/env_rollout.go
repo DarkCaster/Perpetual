@@ -15,7 +15,7 @@ import (
 func RolloutEnvironmentConfig(version, provider, keyMethod, key string, logger logging.ILogger) error {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	if !isSupportedRolloutProvider(provider) {
-		return fmt.Errorf("unsupported provider %q, valid values: anthropic|openai|ollama|generic", provider)
+		return fmt.Errorf("unsupported provider %q, valid values: anthropic|openai|generic", provider)
 	}
 
 	keyMethod, err := normalizeAuthMethod(keyMethod)
@@ -81,7 +81,7 @@ func RolloutEnvironmentConfig(version, provider, keyMethod, key string, logger l
 
 func isSupportedRolloutProvider(provider string) bool {
 	switch provider {
-	case "anthropic", "openai", "ollama", "generic":
+	case "anthropic", "openai", "generic":
 		return true
 	default:
 		return false
@@ -150,7 +150,7 @@ func makeProviderEnvContent(exampleContent, provider, keyMethod, authValue strin
 	case "anthropic", "openai":
 		content = upsertEnvQuoted(content, prefix+"_API_KEY", authValue)
 
-	case "ollama", "generic":
+	case "generic":
 		if keyMethod != "" {
 			content = upsertEnvQuoted(content, prefix+"_AUTH_TYPE", keyMethod)
 		}

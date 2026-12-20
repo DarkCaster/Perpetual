@@ -17,7 +17,7 @@ func initFlags() *flag.FlagSet {
 
 func isValidProvider(provider string) bool {
 	switch provider {
-	case "anthropic", "openai", "ollama", "generic":
+	case "anthropic", "openai", "generic":
 		return true
 	default:
 		return false
@@ -31,7 +31,7 @@ func Run(version string, args []string, logger logging.ILogger) {
 	onboardFlags := initFlags()
 	onboardFlags.BoolVar(&help, "h", false, "Show usage")
 	onboardFlags.StringVar(&mode, "m", "", "Select operation mode: check, install")
-	onboardFlags.StringVar(&provider, "p", "", "Provider to install with 'install' mode (anthropic|openai|ollama|generic). Mandatory for 'install' mode if LLM_PROVIDER env variable is not set to a valid value")
+	onboardFlags.StringVar(&provider, "p", "", "Provider to install with 'install' mode (anthropic|openai|generic). Mandatory for 'install' mode if LLM_PROVIDER env variable is not set to a valid value")
 	onboardFlags.StringVar(&keyMethod, "km", "", "Auth method to write in 'install' mode, if applicable (Bearer|Basic)")
 	onboardFlags.StringVar(&key, "k", "", "API key or login:password auth value to write in 'install' mode")
 	onboardFlags.BoolVar(&verbose, "v", false, "Enable debug logging")
@@ -84,7 +84,7 @@ func Run(version string, args []string, logger logging.ILogger) {
 			resolvedProvider = os.Getenv("LLM_PROVIDER")
 		}
 		if !isValidProvider(resolvedProvider) {
-			usage.PrintOperationUsage("'install' mode requires a valid provider set with -p or LLM_PROVIDER env variable (anthropic|openai|ollama|generic)", onboardFlags)
+			usage.PrintOperationUsage("'install' mode requires a valid provider set with -p or LLM_PROVIDER env variable (anthropic|openai|generic)", onboardFlags)
 		}
 		if err := RolloutEnvironmentConfig(version, resolvedProvider, keyMethod, key, logger); err != nil {
 			logger.Panicln("Failed to create global env configuration:", err)

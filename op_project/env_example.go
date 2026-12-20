@@ -18,15 +18,15 @@ const dotEnvExample = `# Configuration files should have ".env" extensions and i
 # You can offload tasks to different providers to balance between generation quality and costs.
 # See other "*.env.example" file for LLM-providers specific parameters.
 
-# For now 4 LLM providers are supported:
+# For now 3 LLM providers are supported:
 # "anthropic": which parameters started with ANTHROPIC_* prefix
 # "openai": which parameters started with OPENAI_* prefix
-# "ollama": which parameters started with OLLAMA_* prefix
 # "generic": Generic OpenAI compatible provider, which parameters started with GENERIC_* prefix
+# Local Ollama instances and any other OpenAI API compatible services should be used with the "generic" provider
 
 # You can also setup multiple profiles for supported LLM providers by adding number to profile name
 # Env vars will use following naming scheme: <PROVIDER><PROFILE NUMBER>_<OPTION>
-# For example profile named "ollama1" will use env values like OLLAMA1_BASE_URL=... or OLLAMA1_MODEL=...
+# For example profile named "generic1" will use env values like GENERIC1_BASE_URL=... or GENERIC1_MODEL=...
 
 # When dealing with files that cannot be read as proper UTF[8/16/32] encoded file, try using this fallback encoding as last resort.
 # You can use encoding names supported by "golang.org/x/text/encoding/ianaindex" package
@@ -35,7 +35,7 @@ const dotEnvExample = `# Configuration files should have ".env" extensions and i
 # Per-operation provider selection
 
 # LLM_PROVIDER_OP_ANNOTATE="anthropic"
-# LLM_PROVIDER_OP_EMBED="ollama"
+# LLM_PROVIDER_OP_EMBED="generic"
 # LLM_PROVIDER_OP_IMPLEMENT_STAGE1="anthropic"
 # LLM_PROVIDER_OP_IMPLEMENT_STAGE2="anthropic"
 # LLM_PROVIDER_OP_IMPLEMENT_STAGE3="anthropic"
