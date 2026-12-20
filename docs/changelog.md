@@ -23,14 +23,14 @@ Starting from **v3.0.0**, the following versioning policy is implemented:
 
 General improvements:
 
-- Add support for OpenAI to retrying several times on selected service tier before switching to fallback.
+- Add support for retrying the selected OpenAI service tier several times before switching to the fallback tier.
 - Add flag to disable request size limits for invocation.
 
 Improve local trimmed-down fork of langchaingo library:
 
 - Implement missing features currently handled by `llm/mitmHTTPClient.go` - natively, inside the library;
 - Add support for sending requests via Socks5 proxy with optional auth;
-- (Maybe) Implement support for OpenAI Responses API - curently there are no significant advantages to using it (artificially structuring the message history on each step to reduce the context use negates the benefits of storing and transmitting encrypted reasonings, also not using tool-calling allowing us to use reasoning efforts with completions API).
+- (Maybe) Implement support for OpenAI Responses API - currently there are no significant advantages to using it (artificially structuring the message history on each step to reduce the context use negates the benefits of storing and transmitting encrypted reasonings, also not using tool-calling allowing us to use reasoning efforts with completions API).
 
 (Maybe) Improve incremental-mode file change generation for the `implement` operation (in addition to the current search-and-replace format):
 
@@ -60,7 +60,7 @@ Improve local trimmed-down fork of langchaingo library:
 - In task mode (`-m task`), provide the task instructions from a text file or stdin using the `-i` flag. This mode always uses planning and can affect any project files.
 - In comment mode (`-m comment`), generate code marked with `###IMPLEMENT###` comments; this mode uses planning and can make changes to other files. For a faster variant that works only within the marked files and skips planning entirely, use `-m comment-fast`.
 - Added file deletion support to the `implement` operation; this should be useful for code refactoring or cleanup tasks. Stage 3 can now request file deletions using delete tags, and generated stashes can record and apply deleted file states. Added `delete_tags` and `delete_tags_rx` configuration entries for `project.json` used for file deletion support.
-- Added optional 2-step approach for `implement` operation (controlled with `-p` flag). Suitable when using perpetual from external agent or UI: the 1st step generates a work plan for the task and presents it to the user/agent; the 2nd step performs the actual code generation according to the plan.
+- Added optional 2-step approach for `implement` operation (controlled with `-p` flag). Suitable when using `Perpetual` from an external agent or UI: the 1st step generates a work plan for the task and presents it to the user/agent; the 2nd step performs the actual code generation according to the plan. The generated work plan and the list of scheduled file changes can be written to stdout or to a file with the `-o` flag.
 - Added support for explicit prompt caching for OpenAI, Generic and Anthropic providers. Use it to reduce costs (more effective if using same model+effort+provider combination for different operations), explicit cache breakpoints also written to the `.message_log.txt`.
 - Store already implemented file-changes at the `implement` stage 4 as separate messages in the message history to improve LLM prefix caching.
 - Added optional per-provider/per-operation maximum request size safeguard env-options (see example `*.env` files).
@@ -73,8 +73,9 @@ Improve local trimmed-down fork of langchaingo library:
 - Improved default configuration for dotnet platform: added support for SQL scripts (`*.sql`) used for SQL database definitions and migrations.
 - Changed langchaingo library dependency: bundled local trimmed-down version of the library for future improvements, because upstream library development seems to be stopped.
 - Added `SKILL.md` file for use with the external agents.
+- Release archives now include launcher scripts (`Perpetual.sh` for Linux and `Perpetual.bat` for Windows) that detect the current OS and CPU architecture and run the matching binary located next to the script, so binaries for different architectures can be shipped side by side.
 
-**NOTE**: This is an incompatible configuration change. You need to reinitialize your project config files by running `Perpetual project -m init -l <lang>` to install the updated project and operation configs. Old config files containing removed multi-step, multi-variant annotation, or JSON-output keys may fail validation. Old `project.json` files missing new delete-tag settings may also fail validation.
+**NOTE**: This is an incompatible configuration change. You need to reinitialize your project config files by running `Perpetual project -m init -l <lang>` to install the updated project and operation configs. Old config files containing removed multi-step, multi-variant annotation, or JSON-output keys may fail validation. Old `project.json` files missing new delete-tag settings may also fail validation. The global LLM configuration must also be (re)created with `Perpetual onboard -m install -p <provider>`.
 
 ## v9.12.1
 
