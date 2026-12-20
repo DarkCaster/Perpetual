@@ -6,7 +6,7 @@ Generated embeddings are stored in `.perpetual/.embeddings.msgpack`.
 
 ## Usage
 
-The `embed` operation is optional and will only function when an embedding model is configured via environment variables in your `.env` file. It is supported with OpenAI, Ollama, and Generic providers, depending on the specific provider/model capabilities. Anthropic does not support embeddings.
+The `embed` operation is optional and will only function when an embedding model is configured via environment variables in your `.env` file. It is supported by the OpenAI and Generic providers, depending on the specific provider/model capabilities. Local Ollama instances and any other OpenAI API-compatible services are used through the `generic` provider. Anthropic does not support embeddings.
 
 ```sh
 Perpetual embed -m <mode> [flags]
@@ -93,7 +93,7 @@ Available flags:
 
 ## LLM Configuration
 
-To enable embeddings, set the appropriate model and parameters in your `.perpetual/.env` or global `.env` file. Embedding is supported for OpenAI, Ollama, and Generic providers, depending on the selected model and API endpoint. Anthropic does not support embeddings.
+To enable embeddings, set the appropriate model and parameters in your `.perpetual/.env` or global `.env` file. Embedding is supported for the OpenAI and Generic providers, depending on the selected model and API endpoint. Local Ollama instances and other OpenAI API-compatible services are configured through the `generic` provider. Anthropic does not support embeddings.
 
 Standalone `embed` runs fail if no usable embedding provider/model is configured. Internal calls from other operations silently skip embedding updates when embeddings are unavailable.
 
@@ -102,12 +102,17 @@ Standalone `embed` runs fail if no usable embedding provider/model is configured
 - **Provider Selection:**  
   `LLM_PROVIDER_OP_EMBED` (fallback to `LLM_PROVIDER`)
 
-  Numbered provider profiles are supported in the same way as other operations, for example `LLM_PROVIDER_OP_EMBED="ollama1"` with variables using the `OLLAMA1_` prefix.
+  Numbered provider profiles are supported in the same way as other operations, for example `LLM_PROVIDER_OP_EMBED="generic1"` with variables using the `GENERIC1_` prefix.
 
 - **Embedding Model:**  
   `<PROVIDER>_MODEL_OP_EMBED`
 
-  For the `embed` operation, the operation-specific model variable must be set for OpenAI, Ollama, and Generic providers. The generic `<PROVIDER>_MODEL` fallback is not used for embedding mode.
+  For the `embed` operation, the operation-specific model variable must be set for the OpenAI and Generic providers. The generic `<PROVIDER>_MODEL` fallback is not used for embedding mode.
+
+- **Authentication (generic provider):**  
+  `GENERIC_AUTH_TYPE` (`Bearer` by default, or `Basic`)  
+  `GENERIC_AUTH` (API key/token, or `login:password` for Basic auth)  
+  `GENERIC_BASE_URL` (required for the generic provider)
 
 - **Document Chunking:**  
   `<PROVIDER>_EMBED_DOC_CHUNK_SIZE` (default: 1024)  
@@ -117,13 +122,14 @@ Standalone `embed` runs fail if no usable embedding provider/model is configured
   `<PROVIDER>_EMBED_SEARCH_CHUNK_SIZE` (default: 4096)  
   `<PROVIDER>_EMBED_SEARCH_CHUNK_OVERLAP` (default: 128)
 
+  Overlap values must be smaller than the corresponding chunk sizes, otherwise the connector fails to initialize.
+
 - **Score Threshold:**  
   `<PROVIDER>_EMBED_SCORE_THRESHOLD` (default: 0.0)
 
 - **Embedding Dimensions:**  
   `OPENAI_EMBED_DIMENSIONS`  
-  `GENERIC_EMBED_DIMENSIONS`  
-  `OLLAMA_EMBED_DIMENSIONS`
+  `GENERIC_EMBED_DIMENSIONS`
 
   Dimension overrides are model/provider dependent and may not be supported by all embedding models.
 
@@ -141,11 +147,8 @@ Standalone `embed` runs fail if no usable embedding provider/model is configured
 
   If configured, service tier options are also applied to embedding requests. The fallback tier may be activated after eligible OpenAI rate-limit or server-side failures.
 
-- **Generic Provider Prefixes:**  
-  You can set `GENERIC_EMBED_DOC_PREFIX` and `GENERIC_EMBED_SEARCH_PREFIX` to prepend custom text to each document or search query before embedding. Some embedding models expect a specific prefix. Refer to the model's documentation or Hugging Face model card for recommended prefixes.
-
-- **Ollama Prefixes:**  
-  You can set `OLLAMA_EMBED_DOC_PREFIX` and `OLLAMA_EMBED_SEARCH_PREFIX` to prepend custom text to each document or search query before embedding. Some Ollama embedding models require this for good results. For example, `nomic-embed-text-v1.5` commonly uses `search_document:` and `search_query:` prefixes. `snowflake-arctic-embed2` does not require prefixes.
+- **Model-Specific Prefixes (generic provider):**  
+  You can set `GENERIC_EMBED_DOC_PREFIX` and `GENERIC_EMBED_SEARCH_PREFIX` to prepend custom text to each document or search query before embedding. Some embedding models expect a specific prefix. Refer to the model's documentation or Hugging Face model card for recommended prefixes. These variables apply to any model served through the generic provider, including local Ollama models (for example, `nomic-embed-text-v1.5` commonly uses `search_document:` and `search_query:` prefixes, while `snowflake-arctic-embed2` does not require prefixes).
 
 ## Example Configurations in `.env` Files
 
@@ -173,25 +176,25 @@ OPENAI_EMBED_SCORE_THRESHOLD="0.0"
 ```
 
 ```sh
-# Ollama embeddings
-LLM_PROVIDER_OP_EMBED="ollama"
-OLLAMA_BASE_URL="http://127.0.0.1:11434"
+# Ollama embeddings, configured through the generic provider
+LLM_PROVIDER_OP_EMBED="generic"
 
-OLLAMA_MODEL_OP_EMBED="nomic-embed-text-v1.5"
+GENERIC_BASE_URL="http://127.0.0.1:11434/v1"
 
-OLLAMA_EMBED_DOC_CHUNK_SIZE="1024"
-OLLAMA_EMBED_DOC_CHUNK_OVERLAP="64"
-OLLAMA_EMBED_SEARCH_CHUNK_SIZE="1024"
-OLLAMA_EMBED_SEARCH_CHUNK_OVERLAP="64"
+GENERIC_MODEL_OP_EMBED="nomic-embed-text-v1.5"
+
+GENERIC_EMBED_DOC_CHUNK_SIZE="1024"
+GENERIC_EMBED_DOC_CHUNK_OVERLAP="64"
+GENERIC_EMBED_SEARCH_CHUNK_SIZE="1024"
+GENERIC_EMBED_SEARCH_CHUNK_OVERLAP="64"
 
 # Optional and model-dependent
-OLLAMA_EMBED_DIMENSIONS="1024"
+GENERIC_EMBED_DIMENSIONS="1024"
+GENERIC_EMBED_SCORE_THRESHOLD="0.0"
 
-OLLAMA_EMBED_SCORE_THRESHOLD="0.0"
-
-# Optional Ollama prefixes for models that require them
-OLLAMA_EMBED_DOC_PREFIX="search_document:\n"
-OLLAMA_EMBED_SEARCH_PREFIX="search_query:\n"
+# Optional prefixes for models that require them
+GENERIC_EMBED_DOC_PREFIX="search_document:\n"
+GENERIC_EMBED_SEARCH_PREFIX="search_query:\n"
 ```
 
 ```sh
@@ -236,7 +239,7 @@ GENERIC_EMBED_SEARCH_PREFIX="Process following search query:\n"
    Compute SHA-256 checksums for files to detect content changes.
 
 5. **Load Existing Embeddings**  
-   Read stored embeddings and checksums from `.perpetual/.embeddings.msgpack`.
+   Read stored embeddings and checksums from `.perpetual/.embeddings.msgpack`. Inconsistent vector dimensions in the stored data cause a fatal error; rebuild all embeddings with `-m full` in that case.
 
 6. **Determine Files to Embed**  
    - With `-i` (in `normal`/`dryrun`/`full` mode), select the specified file.  
@@ -265,7 +268,7 @@ GENERIC_EMBED_SEARCH_PREFIX="Process following search query:\n"
 When using `-m query`, Perpetual still performs the embedding generation workflow first, so changed or missing embeddings are updated before searching.
 
 1. **Read Question**  
-   Load the question from a file with `-i`, or from stdin when `-i` is omitted or set to `-`.
+   Load the question from a file with `-i`, or from stdin when `-i` is omitted or set to `-`. Excess line breaks are trimmed and an empty question stops the operation.
 
 2. **Apply Search Filters**  
    Apply user filters from `-x`. If `-u` is specified, also exclude files matching the project test-file blacklist from embedding updates and search results (test files are included by default).
@@ -280,7 +283,7 @@ When using `-m query`, Perpetual still performs the embedding generation workflo
    Read project file embeddings from `.perpetual/.embeddings.msgpack`.
 
 6. **Perform Similarity Search**  
-   Calculate cosine similarity between the question embedding and stored project file embeddings. If a file has multiple vectors, the best score for that file is used.
+   Calculate cosine similarity between the question embedding and stored project file embeddings. If a file has multiple vectors, the best score for that file is used. Standalone `query` mode uses aggressive file selection, where each search query claims its own share of the result limit.
 
 7. **Return Results**  
    Print selected matching files, one per line, limited by `-s` and filtered by the configured similarity threshold.
@@ -291,10 +294,12 @@ Other operations use embeddings for local similarity search in addition to LLM-b
 
 Internal searches may use more than just a direct query. Depending on the operation, Perpetual can also compose search queries from task text, target-file annotations, or generated task summaries. These searches use the same embedding storage and provider configuration as the standalone `embed` operation.
 
+If embeddings are unavailable, context-saving pre-selection is disabled and the full project file list is used instead. Depending on the context saving mode, internal searches may use conservative selection, which promotes files across all search queries before dropping already selected ones.
+
 ## Best Practices
 
 - **Preferred Models:**  
-  - **Ollama:**  
+  - **Local models (via the `generic` provider, e.g. Ollama):**  
     `snowflake-arctic-embed2` is recommended for high-quality local embeddings.  
   - **OpenAI:**  
     `text-embedding-3-small` is a practical minimum recommended model. Adjust `OPENAI_EMBED_DIMENSIONS` if RAM or disk usage is a concern.
@@ -309,13 +314,13 @@ Internal searches may use more than just a direct query. Depending on the operat
   <PROVIDER>_EMBED_SEARCH_CHUNK_OVERLAP=128
   ```
 
-  Smaller overlaps reduce redundant vectors; larger overlaps can improve continuity at chunk boundaries. These defaults work well for general use with models such as `text-embedding-3-small` and `snowflake-arctic-embed2`. For some Ollama models, you may need to lower `SEARCH_CHUNK_SIZE` to avoid context-window overflow or model errors.
+  Smaller overlaps reduce redundant vectors; larger overlaps can improve continuity at chunk boundaries. These defaults work well for general use with models such as `text-embedding-3-small` and `snowflake-arctic-embed2`. For some locally served models, you may need to lower the search chunk size to avoid context-window overflow or model errors.
 
 - **Resource Optimization:**  
   For very large projects, consider increasing `DOC_CHUNK_SIZE` to reduce the number of generated vectors, trading off granularity for performance. You can also experiment with higher `SEARCH_CHUNK_SIZE` for large queries if your provider supports it without errors.
 
 - **Model-Specific Prefixes:**  
-  Some embedding models require specific prefixes for optimal performance. Check your model's documentation for recommended prefixes. Examples:
+  Some embedding models require specific prefixes for optimal performance. Use `GENERIC_EMBED_DOC_PREFIX` and `GENERIC_EMBED_SEARCH_PREFIX` for models served through the generic provider. Check your model's documentation for recommended prefixes. Examples:
 
   - `nomic-embed-text-v1.5`: use `search_document:` and `search_query:` prefixes.
   - `mxbai-embed-large-v1`: no document prefix is usually needed, but search queries can use `Represent this sentence for searching relevant passages:\n`.
