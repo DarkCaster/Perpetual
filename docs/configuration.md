@@ -27,7 +27,9 @@ LLM settings are read from environment variables and from `.env` files loaded by
    - Unix/Linux: `$HOME/.config/Perpetual/`
    - Windows: `%AppData%\Roaming\Perpetual\`
 
-You can use the `perpetual onboard` operation to validate the current environment configuration, or to (re)create a system-wide global `.env` configuration for a supported provider with a single command (see `perpetual onboard -m install -p <provider>`). Note that `install` mode first removes **all** existing files in the global config directory, so keep copies of any global settings you want to preserve.
+Project-level settings take precedence over settings from global config directory, and env-variables present in shell at launch time take precedence over both.
+
+You can use the `perpetual onboard` operation to validate the current environment configuration, or to (re)create a system-wide global `.env` configuration for a supported provider with a single command (see `perpetual onboard -m install -p <provider>`). The `install` mode also accepts `-km` (`Bearer` or `Basic`) to write the auth method and `-k` to write the API key or `login:password` value, while `-m check` prints the active variables, reports missing or invalid ones, and lists the provider and model selected for each operation and stage. Note that `install` mode first removes **all** existing files in the global config directory, so keep copies of any global settings you want to preserve.
 
 By default, `perpetual project -m init -l <lang>` does **not** create `*.env.example` files. Use the `-ex` flag (`perpetual project -m init -l <lang> -ex`) to generate example files named `*.env.example` in `.perpetual` as a reference. **`*.env.example` files are not loaded** by Perpetual.
 
@@ -39,7 +41,7 @@ Use the generated `*.env.example` files as templates. Common settings include:
   - `PERPETUAL_DIR`: Overrides the default `.perpetual` directory location. If not set, Perpetual searches for a `.perpetual` directory in the current directory and then parent directories. If `PERPETUAL_DIR` is set, the current working directory is treated as the project root.
 
 - **Text Encoding**
-  - `FALLBACK_TEXT_ENCODING`: Fallback encoding for files that cannot be read as UTF-8/16/32, for example `"windows-1252"`. Encoding names are resolved through `golang.org/x/text/encoding/ianaindex`.
+  - `FALLBACK_TEXT_ENCODING`: Fallback encoding for files that cannot be read as UTF-8/16/32, for example `"windows-1252"`. If unset, `windows-1252` is used. Encoding names are resolved through `golang.org/x/text/encoding/ianaindex`.
 
 - **Provider Selection**
   - `LLM_PROVIDER`: Default provider profile. Supported values are `anthropic`, `openai`, and `generic`. Local Ollama instances, Azure OpenAI, and other OpenAI-compatible services must be used through the `generic` provider.
@@ -62,9 +64,10 @@ Use the generated `*.env.example` files as templates. Common settings include:
 - **Authentication**  
   Options depend on the selected provider:
   - `<PROFILE>_AUTH`: Preferred name for the credential — an API key, a bearer token, or `login:password`.
-  - `<PROFILE>_API_KEY`: Accepted alternative for the `anthropic` and `openai` profiles (`<PROFILE>_AUTH` is checked first).
+  - `<PROFILE>_API_KEY`: Accepted alternative (checked after `<PROFILE>_AUTH`). Deprecated for the generic profile, but still supported.
   - `<PROFILE>_AUTH_TYPE`: Only used by the `generic` profile: `"Bearer"` (default) or `"Basic"`.
   - `GENERIC_BASE_URL`: Base URL of the OpenAI-compatible endpoint. It is **required** for the generic profile; `OPENAI_BASE_URL` and `ANTHROPIC_BASE_URL` are optional overrides.
+  - Authentication is mandatory for the `anthropic` and `openai` profiles, but optional for the generic one (some local servers require no credentials).
 
 - **Model Selection**
   - `<PROFILE>_MODEL`: Default model name.
@@ -73,11 +76,11 @@ Use the generated `*.env.example` files as templates. Common settings include:
 
 - **Common Generation Parameters**
   - `<PROFILE>_MAX_TOKENS`: Default maximum output tokens.
-  - `<PROFILE>_MAX_TOKENS_OP_<OPERATION>`: Operation-specific maximum output tokens.
-  - `<PROFILE>_MAX_REQUEST_SIZE`: Maximum request size in characters, calculated as the sum of all text content sent to the LLM. Unset or `0` disables the safeguard.
+  - `<PROFILE>_MAX_TOKENS_OP_<OPERATION>`: Operation-specific maximum output tokens. For the Anthropic profile these values are required — the connector cannot be created without them — while the OpenAI and generic profiles simply omit the field when it is unset.
+  - `<PROFILE>_MAX_REQUEST_SIZE`: Maximum request size in characters (counted as UTF-8 runes), calculated as the sum of all text content sent to the LLM. Unset or `0` disables the safeguard; negative values are rejected.
   - `<PROFILE>_MAX_REQUEST_SIZE_OP_<OPERATION>`: Operation-specific request size limit.
-  - `<PROFILE>_MAX_TOKENS_SEGMENTS`: Maximum number of continuation segments when an operation supports continuing after token limit.
-  - `<PROFILE>_ON_FAIL_RETRIES`: Default retry count for failed LLM calls.
+  - `<PROFILE>_MAX_TOKENS_SEGMENTS`: Maximum number of continuation segments when an operation supports continuing after token limit (default `3`).
+  - `<PROFILE>_ON_FAIL_RETRIES`: Default retry count for failed LLM calls (default `3`).
   - `<PROFILE>_ON_FAIL_RETRIES_OP_<OPERATION>`: Operation-specific retry count.
   - `<PROFILE>_TEMPERATURE`: Default sampling temperature.
   - `<PROFILE>_TEMPERATURE_OP_<OPERATION>`: Operation-specific sampling temperature.
@@ -157,6 +160,7 @@ Project configuration files allow you to customize Perpetual's behavior on a per
 - **Global Project Settings**
   - `project.json`: Defines file-selection filters, Markdown code-block mappings, context-saving parameters, filename/code/delete tags, no-upload markers, and incremental mode parsing settings.
   - `description.md`: Optional project description file that provides additional context to the LLM.
+  - `description.md.template`: Template written by `project -m init` when no description file is supplied. It is not loaded by any operation and is meant to be edited into `description.md`.
 
 - **Operation-Specific Settings**
   - `op_annotate.json`: Prompts for source-file annotation and task annotation.
@@ -165,7 +169,7 @@ Project configuration files allow you to customize Perpetual's behavior on a per
   - `op_explain.json`: Prompts and output formatting for project explanation.
   - `op_report.json`: Prompts and filename formatting for report generation.
 
-Perpetual validates these JSON files against built-in templates when loading them. Missing required keys or extra unknown keys cause configuration loading to fail.
+Perpetual validates these JSON files against built-in templates when loading them. Missing required keys or extra unknown keys cause configuration loading to fail. Values are additionally type-checked, and regular expressions are compiled at load time, so invalid patterns abort startup.
 
 ### Generated and Ignored Runtime Files
 
@@ -189,7 +193,7 @@ File path regular expressions are matched against project-root-relative paths. F
 
 - `project_files_whitelist`: Array of regex patterns for files to include.
 - `project_files_blacklist`: Array of regex patterns for files to exclude.
-- `project_test_files_blacklist`: Array of regex patterns used by operations that support excluding test files unless the operation is run with the option to include tests.
+- `project_test_files_blacklist`: Array of regex patterns for unit-test files. Test files are included by default and are excluded only when an operation is run with its `-u` (exclude tests) flag.
 - `files_to_md_code_mappings`: A 2D array of `[pattern, language]` mappings for Markdown code blocks. If no mapping matches, Perpetual falls back to built-in extension-based mappings.
 - `project_index_prompt`: Prompt used when presenting the project file index and annotations to the LLM.
 - `project_index_response`: Simulated response paired with the project index prompt.
@@ -257,7 +261,7 @@ The mode affects how many project files are considered before asking the LLM to 
 - `off`: disables context-saving preselection.
 - `medium`: uses medium thresholds and percentages from `project.json`.
 - `high`: uses high thresholds and percentages from `project.json`.
-- `auto`: chooses context-saving behavior based on project file count.
+- `auto` (default): chooses context-saving behavior based on project file count.
 
 For documentation, explanation, and implementation operations, context saving relies on local similarity search when embeddings are available. If embeddings are not configured or local search returns no results, Perpetual falls back to using the full available file list.
 
