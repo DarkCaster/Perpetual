@@ -16,7 +16,7 @@ The `report` operation supports several command-line flags to customize its beha
 
 - `-h`: Display the help message, showing all available flags and their descriptions.
 
-- `-m <mode>`: Select the report mode. This flag is required. Valid values are:
+- `-m <mode>`: Select the report mode. This flag is required. Mode values are case-insensitive. Valid values are:
   - `code`: Generates a detailed report containing the full source code of the selected project files.
   - `brief`: Generates a concise report from generated source code annotations, providing a summary of each selected file's contents and purpose.
 
@@ -26,7 +26,7 @@ The `report` operation supports several command-line flags to customize its beha
 
 - `-u`: Exclude unit test source files from the report using the project's test-file blacklist. By default, unit test source files are included.
 
-- `-x <file>`: Specify a path to a user-supplied regex filter file for excluding certain files from the report. See more info about using the filter [here](user_filter.md).
+- `-x <file>`: Specify a path to a user-supplied regex filter file for excluding certain files from the report. The filter is applied to the project-wide blacklist before the file list is collected. See more info about using the filter [here](user_filter.md).
 
 - `-c <mode>`: Set the context saving mode used when the brief report mode runs annotation generation. Valid values are:
   - `auto` (default)
@@ -76,11 +76,13 @@ The `report` operation supports several command-line flags to customize its beha
    Perpetual report -m brief -df ./docs/project_description.md
    ```
 
-When executed, the `report` operation finds the project root, loads environment files, validates the project and report configurations, collects project files, and generates the requested report type. The report includes files that match the project's whitelist and are not excluded by the project blacklist, the unit-test blacklist when `-u` is used, or the user-supplied blacklist.
+When executed, the `report` operation finds the project root, loads environment files, validates the project and report configurations, collects project files, and generates the requested report type. The report includes files that match the project's whitelist and are not excluded by the project blacklist, the unit-test blacklist when `-u` is used, or the user-supplied blacklist. Collected file names are relative to the project root.
 
 For the `code` report mode, the operation reads the selected source files and formats them into a single report using the report configuration's code prompt and filename tags. The output renderer also uses the project's Markdown code block mappings when formatting file contents.
 
-For the `brief` report mode, the operation first runs the `annotate` operation as an internal step, then loads the stored annotations and formats them into a summary report using the report configuration's brief prompt and filename tags. The `-c`, `-df`, and `-x` flags are forwarded to the internal annotation step where applicable. The `-u` flag controls which files are included in the final report; annotation generation itself follows the `annotate` operation's own file-selection behavior.
+For the `brief` report mode, the operation first rotates the raw LLM log file and then runs the `annotate` operation as an internal step, then loads the stored annotations from the project's annotations file and formats them into a summary report using the report configuration's brief prompt and filename tags. Files without a stored annotation are skipped in the resulting report. The `-c`, `-df`, and `-x` flags are forwarded to the internal annotation step where applicable (`-c` is forwarded only when it differs from `auto`). The `-u` flag controls which files are included in the final report; annotation generation itself follows the `annotate` operation's own file-selection behavior.
+
+In both modes, the composed message is rendered to plain text before being written to the output file or to stdout.
 
 It is important to note that the `code` report mode will include the contents of all selected project files, including files that might contain sensitive information. The `report` operation itself does not apply the `no-upload` comment filter, so use the project blacklist or a user filter file if particular files must never be included in generated reports.
 
