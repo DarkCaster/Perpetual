@@ -21,10 +21,6 @@ Starting from **v3.0.0**, the following versioning policy is implemented:
 
 # Roadmap
 
-Obsolete features removal:
-
-- Remove direct Ollama support: I just cannot spend more time on dedicated ollama support that I do not use. Ollama should still work with universal Generic provider that use `/v1/chat/completions` OpenAI compatible API endpoint. The only downside that it will remove support for context size estimation with automatic gradual model reload with bigger context, hovewer this logic was not precise and there is still no `/api/tokenize` endpoint at Ollama for precise token estimation.
-
 General improvements:
 
 - Add support for OpenAI to retrying several times on selected service tier before switching to fallback.
@@ -48,6 +44,7 @@ Improve local trimmed-down fork of langchaingo library:
 
 ### Removed Obsolete Features
 
+- Removed obsolete dedicated Ollama provider support: I'm not using it for a while and do not have enough time to support it. Ollama still can be used via universal Generic provider and `/v1/chat/completions` OpenAI compatible API endpoint.
 - Removed multi-step annotation generation logic: obsolete and overcomplicated feature; most modern LLM models are able to generate decent file annotations/summaries with one call. Removed old multi-variant annotation generation/selection configuration and environment options from the default config examples.
 - Removed simplified planning mode from `implement` operation (without reasonings at stage 2), not effective enough with either task-mode or comment-mode. Now, when planning is enabled, it always includes a reasonings step.
 - Removed JSON output mode support: overcomplicated feature used only for generating file lists for review or modification; does not provide sufficient benefits in terms of either token costs or quality, sometimes blocks the use of reasoning modes with some providers and models, and is hard to maintain due to JSON schema compatibility differences across providers.
