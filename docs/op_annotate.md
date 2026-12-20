@@ -2,7 +2,7 @@
 
 The `annotate` operation is a crucial part of `Perpetual`. It generates annotations for a project's source code files, creating a summary of each file's contents and purpose. This operation is primarily used to maintain an up-to-date index of the project's structure and content, which is then utilized by other operations within `Perpetual`. The project index is stored in the `.perpetual` directory as `.annotations.json` and is only updated when necessary, saving you costs and time on LLM API access.
 
-While the `annotate` operation is an essential component of the `Perpetual` workflow, it is not typically necessary to run it manually. Other operations, such as `implement`, `doc`, `explain`, and brief `report` generation, trigger the `annotate` operation when needed to ensure that the project's annotations are current before proceeding with their tasks. Some operations provide a no-annotate mode to skip this automatic update.
+While the `annotate` operation is an essential component of the `Perpetual` workflow, it is not typically necessary to run it manually. Other operations, such as `implement`, `doc`, `explain`, and brief `report` generation, trigger the `annotate` operation when needed to ensure that the project's annotations are current before proceeding with their tasks. Some operations provide a no-annotate mode (`-n`) to skip this automatic update.
 
 ## Usage
 
@@ -100,48 +100,59 @@ Environment variables already exported to the process environment have the highe
 
    - `anthropic`
    - `openai`
-   - `ollama`
-   - `generic`
+   - `generic` — a generic OpenAI-compatible API provider. Local Ollama instances and any other OpenAI API compatible services should be used through this provider.
 
-   Numbered provider profiles are also supported, for example `ollama1` or `generic2`, using corresponding environment variable prefixes such as `OLLAMA1_` or `GENERIC2_`.
+   Numbered provider profiles are also supported, for example `generic1` or `anthropic2`, using corresponding environment variable prefixes such as `GENERIC1_` or `ANTHROPIC2_`.
 
 2. **Model Selection:**
 
    - `ANTHROPIC_MODEL_OP_ANNOTATE`
    - `OPENAI_MODEL_OP_ANNOTATE`
-   - `OLLAMA_MODEL_OP_ANNOTATE`
    - `GENERIC_MODEL_OP_ANNOTATE`
 
-   If an operation-specific model variable is not set, the provider may fall back to the general model variable, such as `ANTHROPIC_MODEL`, `OPENAI_MODEL`, `OLLAMA_MODEL`, or `GENERIC_MODEL`.
+   If an operation-specific model variable is not set, the provider may fall back to the general model variable, such as `ANTHROPIC_MODEL`, `OPENAI_MODEL`, or `GENERIC_MODEL`.
 
 3. **Token Limits:**
 
    - `ANTHROPIC_MAX_TOKENS_OP_ANNOTATE`
    - `OPENAI_MAX_TOKENS_OP_ANNOTATE`
-   - `OLLAMA_MAX_TOKENS_OP_ANNOTATE`
    - `GENERIC_MAX_TOKENS_OP_ANNOTATE`
 
    These variables set the maximum number of output tokens for an annotation response. Keep this value modest because annotations from all files are later combined into a larger project index. If the annotation response reaches the token limit, this usually indicates that the source file is too complex or that the annotation prompt needs to be made more restrictive. Adding a summarization note to the source file can help produce a smaller annotation.
 
-4. **Retry Settings:**
+4. **Maximum Request Size:**
+
+   - `ANTHROPIC_MAX_REQUEST_SIZE_OP_ANNOTATE`
+   - `OPENAI_MAX_REQUEST_SIZE_OP_ANNOTATE`
+   - `GENERIC_MAX_REQUEST_SIZE_OP_ANNOTATE`
+
+   These variables set the maximum request size, calculated as the sum of all text content sent to the LLM in UTF-8 characters (runes). Unset or `0` disables the safeguard. If the request size reaches the configured limit, the request is not sent at all and the operation terminates with an error, because such failures cannot be resolved by retrying the same request.
+
+5. **Retry Settings:**
 
    - `ANTHROPIC_ON_FAIL_RETRIES_OP_ANNOTATE`
    - `OPENAI_ON_FAIL_RETRIES_OP_ANNOTATE`
-   - `OLLAMA_ON_FAIL_RETRIES_OP_ANNOTATE`
    - `GENERIC_ON_FAIL_RETRIES_OP_ANNOTATE`
 
    These specify the number of retries on LLM query failure for the `annotate` operation.
 
-5. **Temperature:**
+6. **Temperature:**
 
    - `ANTHROPIC_TEMPERATURE_OP_ANNOTATE`
    - `OPENAI_TEMPERATURE_OP_ANNOTATE`
-   - `OLLAMA_TEMPERATURE_OP_ANNOTATE`
    - `GENERIC_TEMPERATURE_OP_ANNOTATE`
 
    These set the temperature for the LLM during annotation. Lower values usually produce more deterministic output; higher values may produce more varied summaries.
 
-6. **Other LLM Parameters:**
+7. **Prompt Caching:**
+
+   - `ANTHROPIC_CACHE_OP_ANNOTATE` and `ANTHROPIC_CACHE_MINREPS_OP_ANNOTATE`
+   - `OPENAI_CACHE_OP_ANNOTATE` and `OPENAI_CACHE_MINREPS_OP_ANNOTATE`
+   - `GENERIC_CACHE_OP_ANNOTATE` and `GENERIC_CACHE_MINREPS_OP_ANNOTATE`
+
+   The `*_CACHE` variables control how prompt caching is requested from the provider, while the `*_CACHE_MINREPS` variables define the minimum number of identical message-history prefixes before caching becomes effective (the default is `2`). Caching is only requested when at least that many files share the same annotation prompt, which makes it especially useful for large projects.
+
+8. **Other LLM Parameters:**
 
    Depending on the selected provider, additional operation-specific variables may be available, such as:
 
@@ -150,19 +161,22 @@ Environment variables already exported to the process environment have the highe
    - `ANTHROPIC_THINK_TOKENS_OP_ANNOTATE`
    - `OPENAI_REASONING_EFFORT_OP_ANNOTATE`
    - `OPENAI_TOP_P_OP_ANNOTATE`
+   - `OPENAI_SEED_OP_ANNOTATE`
+   - `OPENAI_ENABLE_STREAMING_OP_ANNOTATE`
    - `OPENAI_SERVICE_TIER_OP_ANNOTATE`
-   - `OLLAMA_TOP_K_OP_ANNOTATE`
-   - `OLLAMA_TOP_P_OP_ANNOTATE`
-   - `OLLAMA_SEED_OP_ANNOTATE`
-   - `OLLAMA_REPEAT_PENALTY_OP_ANNOTATE`
    - `GENERIC_TOP_K_OP_ANNOTATE`
    - `GENERIC_TOP_P_OP_ANNOTATE`
    - `GENERIC_SEED_OP_ANNOTATE`
    - `GENERIC_REPEAT_PENALTY_OP_ANNOTATE`
    - `GENERIC_FREQ_PENALTY_OP_ANNOTATE`
    - `GENERIC_PRESENCE_PENALTY_OP_ANNOTATE`
+   - `GENERIC_REASONING_EFFORT_OP_ANNOTATE`
+   - `GENERIC_SYSPROMPT_ROLE_OP_ANNOTATE`
+   - `GENERIC_ENABLE_STREAMING_OP_ANNOTATE`
+   - `GENERIC_MAXTOKENS_FORMAT_OP_ANNOTATE`
+   - `GENERIC_ADD_JSON_OP_ANNOTATE`
 
-   These parameters are provider- and model-dependent. They are most often useful for local or OpenAI-compatible providers, especially Ollama or Generic providers.
+   These parameters are provider- and model-dependent. They are most often useful for local or OpenAI-compatible providers, especially Generic providers pointing to Ollama, llama.cpp, or similar services. Note that the `generic` provider requires `GENERIC_BASE_URL` (or a profile-specific equivalent such as `GENERIC1_BASE_URL`) to be set.
 
 ### Example Configuration in `.env` File
 
@@ -181,11 +195,13 @@ This configuration uses the Anthropic provider with the Claude 3 Haiku model, se
 
 Note that if operation-specific variables with the `_OP_ANNOTATE` suffix are not set, the `annotate` operation will generally fall back to provider-wide variables for the chosen LLM provider. This allows you to set general defaults and override them specifically for annotation when needed.
 
-**Warning:** The `annotate` operation processes project files selected by the project whitelist and blacklist, including source-code files marked with `###NOUPLOAD###` comments. To improve privacy, you may configure `Perpetual` to use a local LLM with Ollama for the `annotate` operation, or use a user filter file with `-x` to exclude sensitive files from annotation.
+**Warning:** The `annotate` operation processes project files selected by the project whitelist and blacklist, including source-code files marked with `###NOUPLOAD###` comments; this marker only protects files from being uploaded by the code-reading operations and does not affect annotation. To improve privacy, you may configure `Perpetual` to use a local LLM through the `generic` provider for the `annotate` operation, or use a user filter file with `-x` to exclude sensitive files from annotation.
 
 ## Prompts Configuration
 
-Customization of LLM prompts for the `annotate` operation is handled through the `.perpetual/op_annotate.json` configuration file. This file is populated by the `init` operation, which sets up default language-specific prompts tailored to your project's needs.
+Customization of LLM prompts for the `annotate` operation is handled through the `.perpetual/op_annotate.json` configuration file. This file is populated by the `project` operation run with the `-m init` mode, which sets up default language-specific prompts tailored to your project's needs.
+
+The configuration file is validated when it is loaded: it must contain exactly the keys defined by the operation config template. Missing keys or extra keys cause a load error, so do not rename or remove keys.
 
 The key parameters within this configuration file are:
 
@@ -204,7 +220,7 @@ The key parameters within this configuration file are:
 
 - **`annotate_task_response`**: Simulated acknowledgment message for the task annotation prompt.
 
-### Example `op_annotate.json` Configuration (partial, simplified)
+### Example `op_annotate.json` Configuration (values simplified)
 
 ```json
 {
@@ -251,7 +267,7 @@ Related project-level configuration is stored in `.perpetual/project.json`. Impo
 1. **Initialization:**
    - The `annotate` operation begins by parsing command-line flags to determine its behavior.
    - It validates the operation mode (`-m`) and the context-saving mode (`-c`).
-   - It locates the project's root directory and the `.perpetual` configuration directory.
+   - It locates the project's root directory and the `.perpetual` configuration directory. The root is found by searching upwards for a `.perpetual` directory, unless the `PERPETUAL_DIR` environment variable is set, in which case the current directory is used as the project root and the variable value as the configuration directory.
    - Environment variables are loaded from `.env` files, unless `annotate` is being called internally by another operation.
    - Configuration and prompts are loaded from `.perpetual/op_annotate.json` and `.perpetual/project.json`.
    - The project description is loaded from `.perpetual/description.md`, from a custom file specified with the `-df` flag, or skipped if `-df disabled` is used.
@@ -279,7 +295,7 @@ Related project-level configuration is stored in `.perpetual/project.json`. Impo
 
 5. **Annotation Generation:**
    - The LLM connector is created for the `annotate` operation.
-   - If files need annotation and this is a top-level `annotate` call, the raw LLM message log is rotated.
+   - If files need annotation and this is a top-level `annotate` call, the raw LLM message log (`.message_log.txt`) is rotated, and the connector debug string is written to it.
    - If the LLM connector supports prompt caching, files selected for annotation are split into groups according to the annotation prompt pattern they match in `annotate_file_prompts`, so that files sharing the same prompt are processed together to make the best use of caching. Groups are then processed in order of file count, from the largest group to the smallest, and files within each group are sorted by size, smallest first.
    - If caching is not supported by the connector, all selected files are processed as a single group, sorted by size, smallest first.
    - For each selected file, the operation:
@@ -288,7 +304,8 @@ Related project-level configuration is stored in `.perpetual/project.json`. Impo
      - builds a message chain that may include the project description if available;
      - sends the prompt and file content to the LLM with file name tags and Markdown code block formatting, marking a cache breakpoint right after the annotation prompt and its simulated response so that the common prefix can be reused for caching across files in the same group, provided the group is large enough to satisfy the connector's minimum caching threshold;
      - handles retries on failure according to the configured retry limit;
-     - treats token-limit responses as failures for that file;
+     - terminates immediately if the request exceeds the configured maximum request size, because retrying the same request cannot help;
+     - treats token-limit responses as failures for that file (continuation of truncated segments is not used at this stage);
      - filters and trims the LLM response;
      - stores the first valid filtered response as the file annotation.
 
@@ -297,6 +314,7 @@ Related project-level configuration is stored in `.perpetual/project.json`. Impo
    - Processing continues with remaining files.
    - An error flag is set to indicate partial failure.
    - Empty responses, invalid responses, and responses containing forbidden code block or tag patterns are treated as failures for the affected file.
+   - Files for which no matching annotation prompt can be found are logged as errors and skipped.
 
 7. **Annotation Storage:**
    - Existing annotations are loaded from `.perpetual/.annotations.json`.
