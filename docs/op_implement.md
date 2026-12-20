@@ -37,7 +37,7 @@ To effectively use the `implement` operation, follow this typical workflow:
 
 1. **Project Setup**  
    - Create the basic structure of your project, including main files and directories.  
-   - Initialize your project for use with the Perpetual tool by using the `init` operation.  
+   - Initialize your project for use with the Perpetual tool by using the `project` operation with the `-m init` mode (for example: `Perpetual project -m init -l <language>`).  
    - Create a local `.env` configuration file(s) at `<project_root>/.perpetual/*.env` and/or a global configuration file(s) at `~/.config/Perpetual/*.env` on Linux or `<User profile dir>\AppData\Roaming\Perpetual\*.env` on Windows. Settings from the local project configuration file take precedence over global configuration settings. Use example `*.env` files from `<project_root>/.perpetual/*.env.example` as reference.
 
 2. **Describing the Implementation**  
@@ -89,7 +89,7 @@ To effectively use the `implement` operation, follow this typical workflow:
 
 ## Examining Logs
 
-Perpetual provides detailed logging of LLM interactions in the `<project_root>/.perpetual/.message_log.txt` file. This file contains an unformatted log of the actual messages exchanged between Perpetual and the LLM. The log provides a complete record of the communication and can be useful if you need to understand the exact content of the messages sent to the LLM.
+Perpetual provides detailed logging of LLM interactions in the `<project_root>/.perpetual/.message_log.txt` file. This file contains an unformatted log of the actual messages exchanged between Perpetual and the LLM. The log provides a complete record of the communication and can be useful if you need to understand the exact content of the messages sent to the LLM. The log file is rotated at the beginning of each operation run, and the last rotated copies (five by default) are kept alongside the current log.
 
 ## Command-Line Usage
 
@@ -129,7 +129,7 @@ Perpetual implement -m <mode> [flags]
 The `-p` flag lets you split preparation (stages 1-3) from actual code generation (stage 4), which is useful for reviewing the generated work plan and the scheduled file changes before any code is generated or applied to your project. This mode is available for `task` and `comment` modes; it is not applicable to `comment-fast` mode, since that mode always skips planning and works only on the files containing `###IMPLEMENT###` comments.
 
 - **`-p start`**: Runs stages 1 through 3, saves the resulting intermediate state (message history and the lists of files to modify, create, or delete) to `<project_root>/.perpetual/.implement_state.json`, and prints a Markdown report containing the generated work plan reasoning and the scheduled file changes ("Files to Modify or Create" and "Files to Delete"). Use the `-o` flag to write this report to a file instead of stdout. No code is generated and no files are changed at this point.  
-- **`-p finish`**: Loads the previously saved state and resumes the operation starting from stage 4, generating the actual code for the previously planned file changes and applying the result via the `stash` mechanism.
+- **`-p finish`**: Loads the previously saved state, re-reads (and caches) the source files referenced in it, and resumes the operation starting from stage 4, generating the actual code for the previously planned file changes and applying the result via the `stash` mechanism.
 
 If the `-p` flag is omitted, any leftover state file from a previous `-p start` run is silently discarded, and Perpetual performs a full, uninterrupted run through all four stages in a single invocation.
 
@@ -167,8 +167,8 @@ If step-by-step execution was requested with `-p start`, processing stops here: 
    - Prefer incremental search-and-replace mode when enabled, supported by the provider, and allowed by project configuration.  
    - Fall back to full-file generation when incremental mode is disabled, not applicable, or fails.  
    - Handle partial full-file responses and continue generation if token limits are reached, up to the configured segment limit.  
-   - Parse and store the generated code for each file.  
-3. **Integration via Stash**: Save generated changes and requested deletions into a stash and automatically apply that stash to the working tree. Files selected for deletion in Stage 3 are not generated in Stage 4; they are recorded directly in the stash as deleted file states.
+   - Parse and store the generated code for each file, appending a request/response pair for each completed file to the persistent message history so that the shared prefix stays unchanged between requests and prompt caching remains effective.  
+3. **Integration via Stash**: Save generated changes and requested deletions into a stash and automatically apply that stash to the working tree. Files selected for deletion in Stage 3 are not generated in Stage 4; they are recorded directly in the stash as deleted file states. Files produced by Stage 4 that are not among the planned files to modify are discarded.
 
 ## Working with Large Projects
 
@@ -202,7 +202,7 @@ Context saving is automatically triggered based on project file count:
 
 ### Requirements for Context Saving
 
-- **Embeddings Support**: Context saving features require an embedding model to be configured in your `*.env` files for local similarity search functionality.  
+- **Embeddings Support**: Context saving features require an embedding model to be configured in your `*.env` files for local similarity search functionality. If embeddings are unavailable (for example, when using the Anthropic provider, which currently has no embedding models support), context saving measures are skipped automatically and all project files are used instead.  
 - **Annotation Updates**: Ensure your project annotations are current when using context saving, as these are used for file relevance calculations. Annotations are not rebuilt automatically when starting to use context saving measures, so you need to rebuild them with the `annotate` operation using the `-f` flag to make all current annotations smaller, not only annotations for new or modified files.
 
 ### Configuration
@@ -214,22 +214,24 @@ For details, see the `project.json` configuration file description below.
 The `implement` operation can be fine-tuned using environment variables in `.env` files. These variables allow you to customize the behavior of the LLM used for code implementation. Key configuration options include:
 
 1. **LLM Provider**  
-   - `LLM_PROVIDER_OP_IMPLEMENT_STAGE1`, `LLM_PROVIDER_OP_IMPLEMENT_STAGE2`, `LLM_PROVIDER_OP_IMPLEMENT_STAGE3`, `LLM_PROVIDER_OP_IMPLEMENT_STAGE4`: Specify the LLM provider for each stage of the implement operation.
-   - `LLM_PROVIDER_OP_EMBED`: Specify the provider used for embeddings and local similarity search.
-   - `LLM_PROVIDER`: Default fallback provider.
+   - `LLM_PROVIDER_OP_IMPLEMENT_STAGE1`, `LLM_PROVIDER_OP_IMPLEMENT_STAGE2`, `LLM_PROVIDER_OP_IMPLEMENT_STAGE3`, `LLM_PROVIDER_OP_IMPLEMENT_STAGE4`: Specify the LLM provider for each stage of the implement operation.  
+   - `LLM_PROVIDER_OP_EMBED`: Specify the provider used for embeddings and local similarity search.  
+   - `LLM_PROVIDER`: Default fallback provider.  
+   - Three providers are supported: `anthropic`, `openai`, and `generic` (any OpenAI API-compatible service, including local Ollama instances and Azure OpenAI). Provider sub-profiles are supported by appending a profile number to the provider name (`generic1`, `ANTHROPIC2_*`, and so on), which allows using different provider configurations per operation or stage.
 
 2. **Model Selection**  
    - `ANTHROPIC_MODEL_OP_IMPLEMENT_STAGE1`, `ANTHROPIC_MODEL_OP_IMPLEMENT_STAGE2`, `ANTHROPIC_MODEL_OP_IMPLEMENT_STAGE3`, `ANTHROPIC_MODEL_OP_IMPLEMENT_STAGE4`: Anthropic models for each stage.  
-   - Similar variables exist for OpenAI, Ollama, and Generic providers, such as `OPENAI_MODEL_OP_IMPLEMENT_STAGE1`, `OLLAMA_MODEL_OP_IMPLEMENT_STAGE1`, `GENERIC_MODEL_OP_IMPLEMENT_STAGE1`, etc.
+   - Similar variables exist for OpenAI and Generic providers, such as `OPENAI_MODEL_OP_IMPLEMENT_STAGE1` and `GENERIC_MODEL_OP_IMPLEMENT_STAGE1`. Use the `generic` provider for local Ollama instances and other OpenAI-compatible APIs.  
+   - `<PROVIDER>_MODEL`: Default model for the provider, used when no per-operation model is set.
 
 3. **Token Limits**  
    - `ANTHROPIC_MAX_TOKENS_OP_IMPLEMENT_STAGE1`, `ANTHROPIC_MAX_TOKENS_OP_IMPLEMENT_STAGE2`, `ANTHROPIC_MAX_TOKENS_OP_IMPLEMENT_STAGE3`, `ANTHROPIC_MAX_TOKENS_OP_IMPLEMENT_STAGE4`: Set maximum tokens for each stage.  
-   - Similar variables exist for OpenAI, Ollama, and Generic providers.
+   - Similar variables exist for OpenAI and Generic providers.  
    - `<PROVIDER>_MAX_TOKENS_SEGMENTS`: Controls how many continuation segments may be attempted for operations that support continuation after token-limit truncation.
 
 4. **Retry Settings**  
    - `ANTHROPIC_ON_FAIL_RETRIES_OP_IMPLEMENT_STAGE1`, `ANTHROPIC_ON_FAIL_RETRIES_OP_IMPLEMENT_STAGE2`, `ANTHROPIC_ON_FAIL_RETRIES_OP_IMPLEMENT_STAGE3`, `ANTHROPIC_ON_FAIL_RETRIES_OP_IMPLEMENT_STAGE4`: Specify retry attempts for each stage.  
-   - Similar variables exist for OpenAI, Ollama, and Generic providers.
+   - Similar variables exist for OpenAI and Generic providers.
 
 5. **Incremental Mode Settings**  
    - `<PROVIDER>_INCRMODE_SUPPORT_OP_IMPLEMENT_STAGE4`: Enable or disable incremental search-and-replace mode support for Stage 4.  
@@ -238,10 +240,18 @@ The `implement` operation can be fine-tuned using environment variables in `.env
 
 6. **Temperature**  
    - `ANTHROPIC_TEMPERATURE_OP_IMPLEMENT_STAGE1`, `ANTHROPIC_TEMPERATURE_OP_IMPLEMENT_STAGE2`, `ANTHROPIC_TEMPERATURE_OP_IMPLEMENT_STAGE3`, `ANTHROPIC_TEMPERATURE_OP_IMPLEMENT_STAGE4`: Set temperature for each stage.  
-   - Similar variables exist for OpenAI, Ollama, and Generic providers.
+   - Similar variables exist for OpenAI and Generic providers.
 
-7. **Other LLM Parameters**  
-   - Provider-specific options such as `TOP_K`, `TOP_P`, `SEED`, `REPEAT_PENALTY`, `FREQ_PENALTY`, `PRESENCE_PENALTY`, reasoning controls, prompt role controls, and prompt prefixes/suffixes can be set for each stage by using the corresponding provider-specific environment variable names. Consult the generated `*.env.example` files for details.
+7. **Request Size Limit**  
+   - `<PROVIDER>_MAX_REQUEST_SIZE_OP_IMPLEMENT_STAGE1` … `…_STAGE4` and `<PROVIDER>_MAX_REQUEST_SIZE`: Limit the size of the outgoing request, calculated as the sum of all text content sent to the LLM. If unset or `0`, the safeguard is disabled. When a request reaches or exceeds the configured limit, Perpetual stops immediately without sending it and does not retry.
+
+8. **Prompt Caching**  
+   - `<PROVIDER>_CACHE_OP_IMPLEMENT_STAGE1` … `…_STAGE4` and `<PROVIDER>_CACHE`: Control whether the outgoing requests are modified to manage prompt caching. Supported values and behavior depend on the provider and model.  
+   - `<PROVIDER>_CACHE_MINREPS_OP_IMPLEMENT_STAGE1` … `…_STAGE4` and `<PROVIDER>_CACHE_MINREPS`: Minimum number of equal message-history prefix repetitions required before caching becomes effective (default: 2).  
+   - Caching can significantly reduce costs when several stages or operations reuse the same provider, model, and message prefix.
+
+9. **Other LLM Parameters**  
+   - Provider-specific options such as `TOP_K`, `TOP_P`, `SEED`, `REPEAT_PENALTY`, `FREQ_PENALTY`, `PRESENCE_PENALTY`, reasoning/thinking controls, system prompt role controls, extra JSON injected into the request, and prompt prefixes/suffixes can be set for each stage by using the corresponding provider-specific environment variable names. Consult the generated `*.env.example` files for details.
 
 **Example configuration in `.env` file:**
 
@@ -270,7 +280,7 @@ ANTHROPIC_ON_FAIL_RETRIES_OP_IMPLEMENT_STAGE4="10"
 
 ## Prompts Configuration
 
-Customization of LLM prompts for the `implement` operation is handled through the `.perpetual/op_implement.json` configuration file. This file is populated using the `init` operation, which sets up default language-specific prompts tailored to your project's needs. You may modify it in case of problems, but normally you should not change it unless you are adapting prompts for a programming language or project type not supported by Perpetual.
+Customization of LLM prompts for the `implement` operation is handled through the `.perpetual/op_implement.json` configuration file. This file is populated using the `project` operation with the `-m init` mode, which sets up default language-specific prompts tailored to your project's needs. You may modify it in case of problems, but normally you should not change it unless you are adapting prompts for a programming language or project type not supported by Perpetual.
 
 The prompt configuration is organized by stages, with each stage having specific prompts for different scenarios. The configuration allows for fine-tuning how the LLM processes requests at each stage of the implementation workflow.
 
@@ -299,14 +309,13 @@ Stage 2 handles the gathering of source code context and, optionally, the genera
 Stage 3 determines which files will be modified, created, or deleted during the implementation process. This stage analyzes the requirements and optional work plan to produce a list of files that need changes or deletion.
 
 - **`stage3_planning_prompt`**: Main prompt for determining file modifications, creations, and deletions when using planning mode.
-- **`stage3_extra_files_prompt`**: Additional prompt used in task mode when extra existing files need to be included in the context to prevent overwriting existing code.
+- **`stage3_extra_files_prompt`**: Additional prompt used when extra existing files need to be included in the context to prevent overwriting existing code.
 
 ### Stage 4 Prompts
 
 Stage 4 performs the actual code implementation, processing each selected file individually and generating the final code based on all previous analysis and planning. Files selected for deletion in Stage 3 are not generated in Stage 4; they are recorded directly in the stash as deleted file states.
 
-- **`stage4_changes_done_prompt`**: Prompt that provides context about previously implemented files during iterative processing.
-- **`stage4_changes_done_response`**: Simulated response acknowledging the completed changes.
+- **`stage4_changes_done_prompt`**: Prompt used to record the result of implementing the planned changes in a single file; the filename is substituted into the prompt automatically using the `filename_embed_rx` tag.
 - **`stage4_continue_prompt`**: Prompt used when the LLM response reaches token limits and needs to continue generating the remaining code.
 - **`stage4_process_prompt`**: Main prompt for implementing code in a specific file, with placeholders for file-specific information.
 - **`stage4_process_incremental_prompt`**: Prompt for incremental search-and-replace mode implementation, which can be more efficient for large files.
@@ -316,7 +325,7 @@ Stage 4 performs the actual code implementation, processing each selected file i
 System-level configuration options that apply across all stages:
 
 - **`system_prompt`**: The primary system prompt that establishes the LLM's role and general behavior for the implement operation.
-- **`system_prompt_ack`**: Acknowledgment response that the LLM should provide to confirm understanding of the system prompt.
+- **`system_prompt_ack`**: Acknowledgment message inserted into the message history when the system prompt must be sent as a regular user message instead of a system message (used for models and providers that do not support system messages).
 - **`filename_embed_rx`**: Regular expression pattern used to embed the filename into file implementation requests.  
 - **`implement_comments_rx`**: Regular expressions to detect `###IMPLEMENT###` comments.
 
@@ -395,13 +404,14 @@ Configuration for incremental search-and-replace mode in Stage 4:
 2. **Token Limit Handling**: Stage 4 can continue full-file generation if the LLM response reaches the token limit, up to the configured segment limit. Other stages generally retry or fail when token limits are reached, especially when partial responses would make filename-list parsing, deletion-list parsing, or incremental parsing invalid.  
 3. **Invalid Responses**: Checks for properly formatted filename lists, deletion lists, code blocks, or incremental search-and-replace blocks and retries when valid output cannot be parsed.  
 4. **Incremental Mode Fallback**: If incremental search-and-replace output cannot be parsed or applied, Perpetual may retry incremental mode and then fall back to full-file generation.
-5. **Stash Safety**: Before applying generated output, Perpetual creates a stash containing original and modified file states. This allows generated modifications, creations, and deletions to be rolled back.
+5. **Request Size Limit**: If the outgoing request reaches or exceeds the configured `<PROVIDER>_MAX_REQUEST_SIZE...` limit, Perpetual reports it as a configuration or input error and terminates immediately; retrying the same request is not attempted. Reducing context (for example, enabling context saving with `-c`, or filtering files with `-x`) usually resolves such errors.
+6. **Stash Safety**: Before applying generated output, Perpetual creates a stash containing original and modified file states. This allows generated modifications, creations, and deletions to be rolled back.
 
 ## Performance Considerations
 
 The `implement` operation can consume significant time when using a locally running LLM or incur costs when using commercial LLM providers, especially for large projects or complex tasks. Consider the following to optimize performance:
 
-1. **Use Appropriate Models**: Choose LLM models/providers that balance capability and speed. For example, use a smaller model for Stages 1 and 3 and more powerful models for Stages 2 and 4. You may also try using small local models with Ollama for the `annotate` operation to save on costs associated with automatically re-annotating changed files.  
+1. **Use Appropriate Models**: Choose LLM models/providers that balance capability and speed. For example, use a smaller model for Stages 1 and 3 and more powerful models for Stages 2 and 4. You may also try using small local models with Ollama (configured through the `generic` provider) for the `annotate` operation to save on costs associated with automatically re-annotating changed files.  
 2. **Consider Comment-fast Mode**: If you only need to modify files that already contain `###IMPLEMENT###` comments and do not require creating or deleting files, use comment-fast mode (`-m comment-fast`) instead of comment mode. This skips planning and saves API calls, tokens, and costs.  
 3. **Incremental Implementation**: For large projects, implement changes in smaller, manageable chunks rather than attempting to modify the entire codebase at once.  
 4. **Use the `-u` Flag to Exclude Irrelevant Tests**: Unit-test source files are included in processing by default, which gives the LLM additional context and lets it see and modify unit tests. If your unit tests are not relevant to the current implementation task, use the `-u` flag to exclude them from processing; this reduces the amount of code the LLM needs to analyze and may lower costs.  
