@@ -17,11 +17,21 @@ import (
 // directly from this package without a real configuration file.
 const stage4FilenamePlaceholder = "###FILENAME###"
 
+// stage4TestFilenameTags is the tag pair configured for the project. It must never appear in the
+// stage4 completed-file messages, which are intentionally built without any xml-like tags, so it is
+// kept only as a value for the test configuration fixture and for negative assertions.
 var stage4TestFilenameTags = utils.TagPair{Left: "<filename>", Right: "</filename>"}
 
-// stage4TestRequestTemplate is the default stage4 changes-done prompt template.
+// stage4TestRequestTemplate is the default stage4 changes-done prompt template. It asks only for the
+// complete updated file inside a single Markdown code block and never mentions filename tags, so the
+// synthetic history does not contradict the real edit requests.
 const stage4TestRequestTemplate = "Apply the planned changes to the file \"" + stage4FilenamePlaceholder +
-	"\". Return the filename enclosed in filename tags, followed by the complete updated file in a single Markdown code block. Include nothing else."
+	"\". Return the complete updated file in a single Markdown code block. Include nothing else."
+
+// stage4TestFallbackRequestTemplate is the same instruction with the filename placeholder removed, so
+// that the filename substitution fails and the code under test falls back to providing the filename
+// as a separate plain text fragment.
+const stage4TestFallbackRequestTemplate = "Apply the planned changes to the file. Return the complete updated file in a single Markdown code block. Include nothing else."
 
 // stage4TestLogger is a no-op logging.ILogger used by the stage4 tests. Panic-level
 // methods panic so unexpected internal errors surface as test failures.
@@ -54,12 +64,8 @@ type stage4TestConfig struct {
 	tags   utils.TagPair
 }
 
-func newStage4TestConfigs() (*stage4TestConfig, *stage4TestConfig) {
-	projectCfg := &stage4TestConfig{
-		tags:   stage4TestFilenameTags,
-		values: map[string]string{},
-	}
-	opCfg := &stage4TestConfig{
+func newStage4TestConfig() *stage4TestConfig {
+	return &stage4TestConfig{
 		tags: stage4TestFilenameTags,
 		values: map[string]string{
 			"system_prompt":              "You are a highly skilled Go programming language software developer.",
@@ -68,7 +74,6 @@ func newStage4TestConfigs() (*stage4TestConfig, *stage4TestConfig) {
 			"filename_embed_rx":          stage4FilenamePlaceholder,
 		},
 	}
-	return projectCfg, opCfg
 }
 
 func (c *stage4TestConfig) String(key string) string {
@@ -117,7 +122,7 @@ func renderStage4Messages(t *testing.T, messages []llm.Message) []string {
 	if len(messages) < 1 {
 		t.Fatalf("cannot render empty message history")
 	}
-	rendered, err := llm.RenderMessagesToAIStrings(nil, messages)
+	rendered, err := llm.RenderMessagesToAIStrings(nil, messages, "", "")
 	if err != nil {
 		t.Fatalf("failed to render messages: %v", err)
 	}
@@ -127,40 +132,78 @@ func renderStage4Messages(t *testing.T, messages []llm.Message) []string {
 	return rendered
 }
 
-func findFileFragment(message llm.Message) (llm.Fragment, bool) {
+// findFileCodeBlockFragment returns the tag-free file fragment of the message, if any
+func findFileCodeBlockFragment(message llm.Message) (llm.Fragment, bool) {
 	for _, fragment := range message.Fragments {
-		if fragment.Type == llm.FileFragment {
+		if fragment.Type == llm.FileCodeBlockFragment {
 			return fragment, true
 		}
 	}
 	return llm.Fragment{}, false
 }
 
+// assertNoFilenameTags verifies that none of the message fragments carries filename tags and that
+// the rendered text does not contain any xml-like filename tag, which must never appear in the
+// stage4 completed-file messages.
+func assertNoFilenameTags(t *testing.T, message llm.Message, rendered string, where string) {
+	t.Helper()
+	for _, fragment := range message.Fragments {
+		if fragment.FileNameTags != (utils.TagPair{}) {
+			t.Errorf("%s: fragment of type %d carries filename tags: %+v", where, fragment.Type, fragment.FileNameTags)
+		}
+	}
+	if strings.Contains(rendered, stage4TestFilenameTags.Left) || strings.Contains(rendered, stage4TestFilenameTags.Right) {
+		t.Errorf("%s: rendered message must not contain filename tags:\n%s", where, rendered)
+	}
+}
+
 func TestCreateStage4ChangesDoneMessages(t *testing.T) {
-	const fileName = "main.go"
-	const fileContents = "package main\n\nfunc main() {\n\tprintln(\"Hello\")\n}\n"
+	const goFileContents = "package main\n\nfunc main() {\n\tprintln(\"Hello\")\n}\n"
 
 	testCases := []struct {
 		name            string
+		fileName        string
+		fileContents    string
+		expectedLang    string
 		requestTemplate string
 	}{
 		{
 			name:            "default template with filename placeholder",
+			fileName:        "main.go",
+			fileContents:    goFileContents,
+			expectedLang:    "go",
 			requestTemplate: stage4TestRequestTemplate,
 		},
 		{
-			name:            "template without filename placeholder falls back to index fragment",
-			requestTemplate: "Apply the planned changes to the file. Return the filename enclosed in filename tags, followed by the complete updated file in a single Markdown code block. Include nothing else.",
+			name:            "template without filename placeholder falls back to plain text filename",
+			fileName:        "main.go",
+			fileContents:    goFileContents,
+			expectedLang:    "go",
+			requestTemplate: stage4TestFallbackRequestTemplate,
+		},
+		{
+			name:            "mapped extension selects the code block language",
+			fileName:        "script.py",
+			fileContents:    "def hello():\n    return 1\n",
+			expectedLang:    "python",
+			requestTemplate: stage4TestRequestTemplate,
+		},
+		{
+			name:            "unknown extension falls back to the plain text code block language",
+			fileName:        "data.xyz",
+			fileContents:    "some data\n",
+			expectedLang:    "text",
+			requestTemplate: stage4TestRequestTemplate,
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			projectCfg, opCfg := newStage4TestConfigs()
+			opCfg := newStage4TestConfig()
 			opCfg.values["stage4_changes_done_prompt"] = tc.requestTemplate
 			logger := &stage4TestLogger{}
 
-			request, response := createStage4ChangesDoneMessages(projectCfg, opCfg, fileName, fileContents, logger)
+			request, response := createStage4ChangesDoneMessages(opCfg, tc.fileName, tc.fileContents, logger)
 
 			// Message types
 			if request.Type != llm.UserRequest {
@@ -178,7 +221,7 @@ func TestCreateStage4ChangesDoneMessages(t *testing.T) {
 				t.Errorf("response message must be marked as a cache breakpoint")
 			}
 
-			// Request fragments
+			// Request fragments: plain text only, never tagged
 			wantSubstitution := strings.Contains(tc.requestTemplate, stage4FilenamePlaceholder)
 			if wantSubstitution {
 				if len(request.Fragments) != 1 {
@@ -190,7 +233,7 @@ func TestCreateStage4ChangesDoneMessages(t *testing.T) {
 				if strings.Contains(request.Fragments[0].Contents, stage4FilenamePlaceholder) {
 					t.Errorf("request text still contains the filename placeholder: %q", request.Fragments[0].Contents)
 				}
-				if !strings.Contains(request.Fragments[0].Contents, fileName) {
+				if !strings.Contains(request.Fragments[0].Contents, tc.fileName) {
 					t.Errorf("request text does not contain the substituted filename: %q", request.Fragments[0].Contents)
 				}
 			} else {
@@ -200,34 +243,40 @@ func TestCreateStage4ChangesDoneMessages(t *testing.T) {
 				if request.Fragments[0].Type != llm.PlainTextFragment || request.Fragments[0].Contents != tc.requestTemplate {
 					t.Errorf("unexpected first request fragment: type=%d text=%q", request.Fragments[0].Type, request.Fragments[0].Contents)
 				}
-				indexFragment := request.Fragments[1]
-				if indexFragment.Type != llm.IndexFragment {
-					t.Fatalf("fallback request fragment type = %d, want %d (IndexFragment)", request.Fragments[1].Type, llm.IndexFragment)
+				fallbackFragment := request.Fragments[1]
+				if fallbackFragment.Type != llm.PlainTextFragment {
+					t.Fatalf("fallback request fragment type = %d, want %d (PlainTextFragment)", fallbackFragment.Type, llm.PlainTextFragment)
 				}
-				if indexFragment.FileName != fileName {
-					t.Errorf("fallback index fragment filename = %q, want %q", indexFragment.FileName, fileName)
+				if !strings.Contains(fallbackFragment.Contents, tc.fileName) {
+					t.Errorf("fallback request fragment does not contain the filename: %q", fallbackFragment.Contents)
 				}
-				if indexFragment.FileNameTags != stage4TestFilenameTags {
-					t.Errorf("fallback index fragment tags = %+v, want %+v", indexFragment.FileNameTags, stage4TestFilenameTags)
+				if fallbackFragment.FileName != "" {
+					t.Errorf("fallback request fragment must not carry a filename field: %q", fallbackFragment.FileName)
+				}
+			}
+			for _, fragment := range request.Fragments {
+				if fragment.Type == llm.TaggedFragment || fragment.Type == llm.IndexFragment || fragment.Type == llm.FileFragment {
+					t.Errorf("request must not contain tagged fragments, got fragment type %d", fragment.Type)
 				}
 			}
 
-			// Response fragments: built directly from the filename and its contents, without any text template
+			// Response fragments: built directly from the resulting file contents, rendered as a
+			// plain fenced code block without filename tags
 			if len(response.Fragments) != 1 {
 				t.Fatalf("response must contain exactly 1 fragment, got %d", len(response.Fragments))
 			}
-			fileFragment, found := findFileFragment(response)
+			codeBlockFragment, found := findFileCodeBlockFragment(response)
 			if !found {
-				t.Fatalf("response message does not contain a file fragment")
+				t.Fatalf("response message does not contain a file code block fragment")
 			}
-			if fileFragment.FileName != fileName {
-				t.Errorf("file fragment filename = %q, want %q", fileFragment.FileName, fileName)
+			if codeBlockFragment.FileName != tc.fileName {
+				t.Errorf("file code block fragment filename = %q, want %q", codeBlockFragment.FileName, tc.fileName)
 			}
-			if fileFragment.Contents != fileContents {
-				t.Errorf("file fragment contents mismatch.\nGot:\n%q\nWant:\n%q", fileFragment.Contents, fileContents)
+			if codeBlockFragment.Contents != tc.fileContents {
+				t.Errorf("file code block fragment contents mismatch.\nGot:\n%q\nWant:\n%q", codeBlockFragment.Contents, tc.fileContents)
 			}
-			if fileFragment.FileNameTags != stage4TestFilenameTags {
-				t.Errorf("file fragment tags = %+v, want %+v", fileFragment.FileNameTags, stage4TestFilenameTags)
+			if codeBlockFragment.FileNameTags != (utils.TagPair{}) {
+				t.Errorf("file code block fragment must not carry filename tags: %+v", codeBlockFragment.FileNameTags)
 			}
 			for _, fragment := range response.Fragments {
 				if fragment.Type == llm.PlainTextFragment {
@@ -235,20 +284,28 @@ func TestCreateStage4ChangesDoneMessages(t *testing.T) {
 				}
 			}
 
-			// Rendering: tagged filename plus a complete markdown code block
-			rendered, err := llm.RenderMessagesToAIStrings(nil, []llm.Message{request, response})
+			// Rendering: only a complete markdown code block is expected, and no filename tags must
+			// appear anywhere in the produced messages
+			rendered, err := llm.RenderMessagesToAIStrings(nil, []llm.Message{request, response}, "", "")
 			if err != nil {
 				t.Fatalf("failed to render messages: %v", err)
 			}
+			assertNoFilenameTags(t, request, rendered[0], "request message")
+			assertNoFilenameTags(t, response, rendered[1], "response message")
+
 			responseText := rendered[1]
-			if !strings.Contains(responseText, stage4TestFilenameTags.Left+fileName+stage4TestFilenameTags.Right) {
-				t.Errorf("rendered response does not contain tagged filename:\n%s", responseText)
+			expectedFence := "```" + tc.expectedLang + "\n"
+			if !strings.HasPrefix(strings.TrimLeft(responseText, "\n"), expectedFence) {
+				t.Errorf("rendered response must start with a %s code block, with no filename before it:\n%s", tc.expectedLang, responseText)
 			}
-			if !strings.Contains(responseText, "```go\n") {
-				t.Errorf("rendered response does not contain a go code block:\n%s", responseText)
-			}
-			if !strings.Contains(responseText, fileContents) {
+			if !strings.Contains(responseText, tc.fileContents) {
 				t.Errorf("rendered response does not contain the complete file contents:\n%s", responseText)
+			}
+			// The filename never reaches the rendered response: it only selects the language
+			// identifier of the emitted code block, so it must not be echoed as plain text.
+			if strings.Contains(responseText, tc.fileName) {
+				t.Errorf("rendered response must not emit the file name as text, the filename only selects the code block language %q:\n%s",
+					tc.expectedLang, responseText)
 			}
 		})
 	}
@@ -258,7 +315,7 @@ func TestStage4CompletedFilesHistory(t *testing.T) {
 	const processPrompt = "Implement the required code for the file: "
 	const continuationPrompt = "Continue generating right from the point where it stopped."
 
-	projectCfg, opCfg := newStage4TestConfigs()
+	opCfg := newStage4TestConfig()
 	logger := &stage4TestLogger{}
 
 	completedFiles := []struct {
@@ -291,7 +348,7 @@ func TestStage4CompletedFilesHistory(t *testing.T) {
 
 		renderedBefore := renderStage4Messages(t, history)
 
-		request, response := createStage4ChangesDoneMessages(projectCfg, opCfg, file.name, file.contents, logger)
+		request, response := createStage4ChangesDoneMessages(opCfg, file.name, file.contents, logger)
 		history = append(history, request, response)
 
 		// Exactly two messages added per completed file
@@ -323,17 +380,22 @@ func TestStage4CompletedFilesHistory(t *testing.T) {
 		if !pairResponse.CacheBreakpoint {
 			t.Errorf("after processing %s: response message must be a cache breakpoint", file.name)
 		}
-		fileFragment, found := findFileFragment(pairResponse)
+		codeBlockFragment, found := findFileCodeBlockFragment(pairResponse)
 		if !found {
-			t.Fatalf("after processing %s: response message has no file fragment", file.name)
+			t.Fatalf("after processing %s: response message has no file code block fragment", file.name)
 		}
-		if fileFragment.FileName != file.name || fileFragment.Contents != file.contents {
-			t.Errorf("after processing %s: file fragment mismatch: got %q/%q, want %q/%q",
-				file.name, fileFragment.FileName, fileFragment.Contents, file.name, file.contents)
+		if codeBlockFragment.FileName != file.name || codeBlockFragment.Contents != file.contents {
+			t.Errorf("after processing %s: file code block fragment mismatch: got %q/%q, want %q/%q",
+				file.name, codeBlockFragment.FileName, codeBlockFragment.Contents, file.name, file.contents)
 		}
-		if fileFragment.FileNameTags != projectCfg.Tags("filename_tags") {
-			t.Errorf("after processing %s: file fragment tags = %+v, want %+v", file.name, fileFragment.FileNameTags, stage4TestFilenameTags)
+		if codeBlockFragment.FileNameTags != (utils.TagPair{}) {
+			t.Errorf("after processing %s: file code block fragment carries filename tags: %+v", file.name, codeBlockFragment.FileNameTags)
 		}
+
+		// Neither request nor response of the completed pair may mention filename tags, so the
+		// synthetic history stays consistent with the real edit requests
+		assertNoFilenameTags(t, pairRequest, renderedAfter[len(history)-2], "completed pair request")
+		assertNoFilenameTags(t, pairResponse, renderedAfter[len(history)-1], "completed pair response")
 
 		// Temporary processing/continuation messages must not leak into the persistent history
 		for _, text := range renderStage4Messages(t, attempt) {
@@ -376,10 +438,11 @@ func TestStage4CompletedFilesHistory(t *testing.T) {
 	}
 
 	// Completed files appear exactly once, in processing order. Only the appended completed-file
-	// pairs carry file fragments, so this traversal is deliberately restricted to the suffix.
+	// pairs carry file code block fragments, so this traversal is deliberately restricted to the
+	// suffix.
 	var accumulated []string
 	for _, message := range history[len(baseHistory):] {
-		if fragment, found := findFileFragment(message); found {
+		if fragment, found := findFileCodeBlockFragment(message); found {
 			accumulated = append(accumulated, fragment.FileName)
 		}
 	}
@@ -419,7 +482,7 @@ func TestStage4CompletedFilesHistory(t *testing.T) {
 // marker from the persistent history itself would corrupt caching for any future request built on
 // top of that history.
 func TestStage4TrimsLastBreakpointOnlyAtRequestTime(t *testing.T) {
-	projectCfg, opCfg := newStage4TestConfigs()
+	opCfg := newStage4TestConfig()
 	logger := &stage4TestLogger{}
 
 	completedFiles := []struct {
@@ -447,7 +510,6 @@ func TestStage4TrimsLastBreakpointOnlyAtRequestTime(t *testing.T) {
 		trimDecisions = append(trimDecisions, len(remaining) < 1)
 
 		request, response := createStage4ChangesDoneMessages(
-			projectCfg,
 			opCfg,
 			pendingFile.name,
 			pendingFile.contents,
@@ -491,7 +553,7 @@ func TestStage4TrimsLastBreakpointOnlyAtRequestTime(t *testing.T) {
 	if !finalResponse.CacheBreakpoint {
 		t.Errorf("cache breakpoint marker of the final completed-file response was removed from the persistent history")
 	}
-	if fragment, found := findFileFragment(finalResponse); !found || fragment.FileName != completedFiles[len(completedFiles)-1].name {
+	if fragment, found := findFileCodeBlockFragment(finalResponse); !found || fragment.FileName != completedFiles[len(completedFiles)-1].name {
 		t.Errorf("final completed-file fragment mismatch: found = %v, want %q", found, completedFiles[len(completedFiles)-1].name)
 	}
 }

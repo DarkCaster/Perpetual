@@ -157,7 +157,7 @@ func Run(args []string, logger logging.ILogger) {
 			reportConfig.Tags(config.K_ReportFilenameTags),
 			logger)
 	}
-	reportStrings, err := llm.RenderMessagesToAIStrings(projectConfig.TextMatcherString(config.K_ProjectMdCodeMappings), []llm.Message{reportMessage})
+	reportStrings, err := llm.RenderMessagesToAIStrings(projectConfig.TextMatcherString(config.K_ProjectMdCodeMappings), []llm.Message{reportMessage}, "", "")
 
 	if err != nil {
 		logger.Panicln("Error rendering report messages:", err)

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/DarkCaster/Perpetual/langchaingo/llms"
@@ -113,7 +114,7 @@ func TestRenderMessagesToGenericLangChainFormat(t *testing.T) {
 				AddPlainTextFragment(AddPlainTextFragment(NewMessage(UserRequest), "Hello"), "World"),
 				AddIndexFragment(AddPlainTextFragment(NewMessage(SimulatedAIResponse), "World"), "main.go", utils.TagPair{Left: "<filename>", Right: "</filename>"}),
 				AddFileFragment(AddPlainTextFragment(NewMessage(SimulatedAIResponse), "This is a file content."), "file.go", "package main\n\nfunc main() {\n\tprintln(\"Hello, World!\")\n}\n", utils.TagPair{Left: "<filename>", Right: "</filename>"}),
-				AddFileFragment(AddPlainTextFragment(NewMessage(SimulatedAIResponse), "This is a file content."), "file.go", "package main\n\nfunc main() {\n\tprintln(\"Hello, World!\")\n}", utils.TagPair{Left: "<filename>", Right: "</filename>"}),
+				AddFileFragment(AddPlainTextFragment(NewMessage(SimulatedAIResponse), "This is a file content."), "file.go", "package main\n\nfunc main() {\n\tprintln(\"Hello, World!\")\n}\n", utils.TagPair{Left: "<filename>", Right: "</filename>"}),
 				AddFileFragment(NewMessage(SimulatedAIResponse), "file.go", "file", utils.TagPair{Left: "<filename>", Right: "</filename>"}),
 				AddFileFragment(NewMessage(SimulatedAIResponse), "file.go", "\nfile\n", utils.TagPair{Left: "<filename>", Right: "</filename>"}),
 				AddFileFragment(NewMessage(SimulatedAIResponse), "file.go", "\n\nfile\n\n", utils.TagPair{Left: "<filename>", Right: "</filename>"}),
@@ -241,7 +242,7 @@ func TestRenderMessagesWithMappings(t *testing.T) {
 			mappings: createFileToMdMappings([][]string{{"(?i)^.*\\.(frm|cls|bas)$", "vb"}}),
 			messages: []Message{
 				AddFileFragment(AddPlainTextFragment(NewMessage(SimulatedAIResponse), "This is a file content."), "file.bas", "package main\n\nfunc main() {\n\tprintln(\"Hello, World!\")\n}\n", utils.TagPair{Left: "<filename>", Right: "</filename>"}),
-				AddFileFragment(AddPlainTextFragment(NewMessage(SimulatedAIResponse), "This is a file content."), "File.BAS", "package main\n\nfunc main() {\n\tprintln(\"Hello, World!\")\n}", utils.TagPair{Left: "<filename>", Right: "</filename>"}),
+				AddFileFragment(AddPlainTextFragment(NewMessage(SimulatedAIResponse), "This is a file content."), "File.BAS", "package main\n\nfunc main() {\n\tprintln(\"Hello, World!\")\n}\n", utils.TagPair{Left: "<filename>", Right: "</filename>"}),
 				AddFileFragment(NewMessage(SimulatedAIResponse), "file.clS", "file", utils.TagPair{Left: "<filename>", Right: "</filename>"}),
 				AddFileFragment(NewMessage(SimulatedAIResponse), "file.FRM", "\nfile\n", utils.TagPair{Left: "<filename>", Right: "</filename>"}),
 				AddFileFragment(NewMessage(SimulatedAIResponse), "file.bAs", "\n\nfile\n\n", utils.TagPair{Left: "<filename>", Right: "</filename>"}),
@@ -267,6 +268,120 @@ func TestRenderMessagesWithMappings(t *testing.T) {
 			}
 			if !equalMessageContents(result, tc.expected) {
 				t.Errorf("Unexpected result: got %v, want %v", result, tc.expected)
+			}
+		})
+	}
+}
+
+// TestRenderMessagesFileCodeBlockFragment covers the tag-free file fragment type. It is rendered as
+// a plain fenced Markdown code block without any xml-like filename tags, which is required to keep
+// the generated message history consistent with real edit requests that only ask for the complete
+// updated file inside a code block.
+func TestRenderMessagesFileCodeBlockFragment(t *testing.T) {
+	testCases := []struct {
+		name      string
+		mappings  utils.TextMatcher[string]
+		prefix    string
+		suffix    string
+		messages  []Message
+		expected  []string
+		wantError bool
+	}{
+		{
+			name:     "single code block fragment, contents with trailing newline",
+			messages: []Message{AddFileCodeBlockFragment(NewMessage(SimulatedAIResponse), "main.go", "package main\n")},
+			expected: []string{"```go\npackage main\n```\n"},
+		},
+		{
+			name:     "single code block fragment, contents without trailing newline",
+			messages: []Message{AddFileCodeBlockFragment(NewMessage(SimulatedAIResponse), "main.go", "package main")},
+			expected: []string{"```go\npackage main\n```\n"},
+		},
+		{
+			name:     "single code block fragment with empty contents",
+			messages: []Message{AddFileCodeBlockFragment(NewMessage(SimulatedAIResponse), "main.go", "")},
+			expected: []string{"```go\n```\n"},
+		},
+		{
+			name:     "no filename tags are emitted around the filename",
+			messages: []Message{AddFileCodeBlockFragment(NewMessage(SimulatedAIResponse), "some_file.go", "package main\n\nfunc main() {}\n")},
+			expected: []string{"```go\npackage main\n\nfunc main() {}\n```\n"},
+		},
+		{
+			name:     "plain text followed by code block fragment",
+			messages: []Message{AddFileCodeBlockFragment(AddPlainTextFragment(NewMessage(SimulatedAIResponse), "Hello"), "b.go", "int x\n")},
+			expected: []string{"Hello\n\n```go\nint x\n```\n"},
+		},
+		{
+			name:     "code block fragment followed by plain text fragment",
+			messages: []Message{AddPlainTextFragment(AddFileCodeBlockFragment(NewMessage(SimulatedAIResponse), "a.go", "package a\n"), "Trailing")},
+			expected: []string{"```go\npackage a\n```\n\nTrailing\n"},
+		},
+		{
+			name:     "two code block fragments in the same message are separated by a blank line",
+			messages: []Message{AddFileCodeBlockFragment(AddFileCodeBlockFragment(NewMessage(SimulatedAIResponse), "a.go", "package a\n"), "b.go", "package b\n")},
+			expected: []string{"```go\npackage a\n```\n\n```go\npackage b\n```\n"},
+		},
+		{
+			name:     "code block fragment is wrapped with prefix and suffix on the last message",
+			prefix:   "P",
+			suffix:   "S",
+			messages: []Message{AddFileCodeBlockFragment(NewMessage(SimulatedAIResponse), "main.go", "package main\n")},
+			expected: []string{"P```go\npackage main\n```\nS"},
+		},
+		{
+			name:   "prefix and suffix are applied only to the last message",
+			prefix: "P",
+			suffix: "S",
+			messages: []Message{
+				AddFileCodeBlockFragment(NewMessage(SimulatedAIResponse), "a.go", "package a\n"),
+				AddPlainTextFragment(NewMessage(UserRequest), "Next"),
+			},
+			// Prefix and suffix wrap only the last message and are placed directly around its body,
+			// which keeps the trailing newline of the last fragment inside the wrapped text
+			expected: []string{"```go\npackage a\n```\n", "PNext\nS"},
+		},
+		{
+			name:     "language is taken from file-to-md mappings",
+			mappings: createFileToMdMappings([][]string{{"(?i)^.*\\.(frm|cls|bas)$", "vb"}}),
+			messages: []Message{AddFileCodeBlockFragment(NewMessage(SimulatedAIResponse), "Form1.BAS", "Sub A()\nEnd Sub\n")},
+			expected: []string{"```vb\nSub A()\nEnd Sub\n```\n"},
+		},
+		{
+			name:     "unknown extension falls back to the text language",
+			messages: []Message{AddFileCodeBlockFragment(NewMessage(SimulatedAIResponse), "file.xyz", "some data\n")},
+			expected: []string{"```text\nsome data\n```\n"},
+		},
+		{
+			name:      "empty message list still reports an error",
+			messages:  []Message{},
+			expected:  []string{},
+			wantError: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := RenderMessagesToAIStrings(tc.mappings, tc.messages, tc.prefix, tc.suffix)
+			if tc.wantError {
+				if err == nil {
+					t.Fatalf("expected an error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			// Prefix and suffix must wrap only the last rendered message body, and tag-free file
+			// code block fragments must never produce filename tags
+			if !slices.Equal(result, tc.expected) {
+				t.Errorf("unexpected result:\ngot:\n%q\nwant:\n%q", result, tc.expected)
+			}
+			for _, text := range result {
+				if strings.Contains(text, "<filename>") || strings.Contains(text, "</filename>") {
+					t.Errorf("rendered message must not contain filename tags: %q", text)
+				}
 			}
 		})
 	}
@@ -363,6 +478,18 @@ func TestRenderMessagesCacheBreakpoints(t *testing.T) {
 			},
 			trimLastCacheBreakpnt: true,
 			expectedIndices:       []int{1, 2},
+			err:                   nil,
+		},
+		{
+			name: "cache breakpoints on tag-free file code block response messages",
+			messages: []Message{
+				AddPlainTextFragment(NewMessage(UserRequest), "Implement"),
+				AddFileCodeBlockFragment(newCacheBreakpointMessage(SimulatedAIResponse, ""), "a.go", "package a\n"),
+				AddPlainTextFragment(NewMessage(UserRequest), "Next file"),
+				AddFileCodeBlockFragment(newCacheBreakpointMessage(SimulatedAIResponse, ""), "b.go", "package b\n"),
+			},
+			trimLastCacheBreakpnt: false,
+			expectedIndices:       []int{1, 3},
 			err:                   nil,
 		},
 	}

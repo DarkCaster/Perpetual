@@ -169,7 +169,7 @@ const defaultAIAcknowledge = "Understood. What's next?"
 
 const defaultAISystemPromptAcknowledge = "Understood. I will respond accordingly in my subsequent replies."
 
-const defaultAIImplementStage4ChangesDonePrompt = "Apply the planned changes to the file \"###FILENAME###\". Return the filename enclosed in filename tags, followed by the complete updated file in a single Markdown code block. Include nothing else."
+const defaultAIImplementStage4ChangesDonePrompt = "Implement the required code for the following file: \"###FILENAME###\". Output the entire file with the code you implemented in a single Markdown code block. Include nothing else. The file is saved automatically after your response; when making edits to subsequent files, consider this file to be the current version."
 
 var defaultFileNameTagsRegexps = []string{"(?m)\\s*<filename>\\n?", "(?m)<\\/filename>\\s*$?"}
 var defaultFileNameTags = []string{"<filename>", "</filename>"}

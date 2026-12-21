@@ -144,8 +144,9 @@ func TestInitDescriptionFileSaved(t *testing.T) {
 }
 
 // TestInitStage4ChangesDoneTemplates verifies that the generated implement configuration
-// contains the stage4 "changes done" prompt/response templates that drive the append-only
-// completed-file message history, and that the configuration loads successfully.
+// contains the stage4 "changes done" prompt template that drives the append-only completed-file
+// message history, that it does not mention xml-like filename tags (so the synthetic history
+// does not contradict the real edit requests), and that the configuration loads successfully.
 func TestInitStage4ChangesDoneTemplates(t *testing.T) {
 	tempDir := t.TempDir()
 	perpetualDir := filepath.Join(tempDir, ".perpetual")
@@ -176,15 +177,21 @@ func TestInitStage4ChangesDoneTemplates(t *testing.T) {
 	if !strings.Contains(prompt, "###FILENAME###") {
 		t.Errorf("%s must contain the ###FILENAME### placeholder, got: %q", config.K_ImplementStage4ChangesDonePrompt, prompt)
 	}
-	if !strings.Contains(strings.ToLower(prompt), "filename tags") {
-		t.Errorf("%s must instruct to return the filename enclosed in filename tags, got: %q", config.K_ImplementStage4ChangesDonePrompt, prompt)
+	if !strings.Contains(strings.ToLower(prompt), "code block") {
+		t.Errorf("%s must instruct to return the file as a code block, got: %q", config.K_ImplementStage4ChangesDonePrompt, prompt)
 	}
-	if !strings.Contains(strings.ToLower(prompt), "complete updated file") {
-		t.Errorf("%s must instruct to return the complete updated file, got: %q", config.K_ImplementStage4ChangesDonePrompt, prompt)
+	// No real edit request requires xml-like tags, so the completed-file request must not ask for
+	// filename tags: the synthetic history must not contradict the outgoing requests.
+	if strings.Contains(strings.ToLower(prompt), "filename tags") {
+		t.Errorf("%s must not mention filename tags, got: %q", config.K_ImplementStage4ChangesDonePrompt, prompt)
+	}
+	if strings.Contains(prompt, "<filename>") || strings.Contains(prompt, "</filename>") {
+		t.Errorf("%s must not contain filename tag pairs, got: %q", config.K_ImplementStage4ChangesDonePrompt, prompt)
 	}
 
-	// The completed-file response is built directly from the filename and the resulting file
-	// contents, so the response text template is no longer part of the operation configuration
+	// The completed-file response is built directly from the resulting file contents rendered as a
+	// plain fenced code block, so the response text template is no longer part of the operation
+	// configuration
 	if _, exist := rawConfig["stage4_changes_done_response"]; exist {
 		t.Errorf("implement config must not contain the obsolete stage4 changes-done response template key")
 	}
@@ -204,5 +211,21 @@ func TestInitStage4ChangesDoneTemplates(t *testing.T) {
 	}
 	if !filenameRx.MatchString(loadedPrompt) {
 		t.Errorf("%s regexp does not match the generated %s prompt: %q", config.K_ImplementFilenameEmbedRx, config.K_ImplementStage4ChangesDonePrompt, loadedPrompt)
+	}
+
+	// None of the real stage4 edit requests may mention filename tags either, otherwise the
+	// synthetic completed-file history and the outgoing requests would contradict each other
+	for _, key := range []string{
+		config.K_ImplementStage4ProcessPrompt,
+		config.K_ImplementStage4ProcessIncrPrompt,
+		config.K_ImplementStage4ContinuePrompt,
+	} {
+		value := loadedConfig.String(key)
+		if strings.Contains(strings.ToLower(value), "filename tags") {
+			t.Errorf("%s must not mention filename tags, got: %q", key, value)
+		}
+		if strings.Contains(value, "<filename>") || strings.Contains(value, "</filename>") {
+			t.Errorf("%s must not contain filename tag pairs, got: %q", key, value)
+		}
 	}
 }

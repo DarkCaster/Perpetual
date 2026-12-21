@@ -20,6 +20,7 @@ const (
 	FileFragment
 	TaggedFragment
 	MultilineTaggedFragment
+	FileCodeBlockFragment
 )
 
 type Fragment struct {
@@ -71,4 +72,10 @@ func AddMultilineTaggedFragment(message Message, multilineContent string, tags u
 
 func AddFileFragment(message Message, filename string, contents string, tags utils.TagPair) Message {
 	return addMessageFragment(message, FileFragment, contents, filename, tags)
+}
+
+// AddFileCodeBlockFragment appends a file fragment that is rendered as a fenced Markdown code block only.
+// The filename is needed to detect language of the emitted code block.
+func AddFileCodeBlockFragment(message Message, filename string, contents string) Message {
+	return addMessageFragment(message, FileCodeBlockFragment, contents, filename, utils.TagPair{})
 }

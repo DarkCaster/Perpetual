@@ -392,7 +392,7 @@ func Run(args []string, logger logging.ILogger) {
 	}
 
 	outputMessage = llm.AddPlainTextFragment(outputMessage, answer)
-	outputStrings, err := llm.RenderMessagesToAIStrings(projectConfig.TextMatcherString(config.K_ProjectMdCodeMappings), []llm.Message{outputMessage})
+	outputStrings, err := llm.RenderMessagesToAIStrings(projectConfig.TextMatcherString(config.K_ProjectMdCodeMappings), []llm.Message{outputMessage}, "", "")
 	if err != nil {
 		logger.Panicln("Error rendering report messages:", err)
 	}

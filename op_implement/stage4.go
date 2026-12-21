@@ -14,14 +14,20 @@ import (
 // implementing the planned changes in a single file:
 //
 //   - a user request containing the instruction to apply the planned changes to the file;
-//   - a simulated assistant response built directly from the filename and the complete resulting
-//     file contents, marked as a cache breakpoint.
+//   - a simulated assistant response built directly from the complete resulting file contents as a
+//     fenced Markdown code block, marked as a cache breakpoint.
+//
+// Neither message mentions xml-like filename tags. No real edit request asks the model to return
+// filename tags, so the synthetic history must not contradict the outgoing requests: doing so makes
+// the model emit stray filename tags before or even inside the code block. The filename still
+// travels inside the request (substituted into the prompt template, or appended as plain text on
+// template error) and inside the response fragment, where it only selects the language of the
+// emitted code block.
 //
 // Because the pair is self-contained and never modifies previously produced messages, the stage4
 // message history stays append-only and the generated prefix remains unchanged between requests,
 // which keeps explicit and implicit prefix-caching opportunities intact.
 func createStage4ChangesDoneMessages(
-	prCfg config.Config,
 	cfg config.Config,
 	fileName string,
 	fileContents string,
@@ -36,17 +42,20 @@ func createStage4ChangesDoneMessages(
 		fileName)
 	if err != nil {
 		// The stage4 changes-done prompt template must contain the filename tag used for automatic
-		// filename substitution, so provide the filename separately as a tagged index fragment
+		// filename substitution, so provide the filename separately as plain text. Filename tags are
+		// deliberately not used here, because the generated history must stay consistent with the
+		// real edit requests, which never mention xml-like tags.
 		logger.Errorln("Stage4 changes-done prompt template must contain the filename tag for filename auto-substitution:", err)
 		request = llm.AddPlainTextFragment(request, changesDonePrompt)
-		request = llm.AddIndexFragment(request, fileName, prCfg.Tags(config.K_ProjectFilenameTags))
+		request = llm.AddPlainTextFragment(request, fmt.Sprintf("File: %s", fileName))
 	} else {
 		request = llm.AddPlainTextFragment(request, requestText)
 	}
 
-	// Create the simulated response message with the resulting file contents
+	// Create the simulated response message with the resulting file contents, rendered as a plain
+	// fenced code block without any filename tags around the filename
 	response := llm.NewMessage(llm.SimulatedAIResponse)
-	response = llm.AddFileFragment(response, fileName, fileContents, prCfg.Tags(config.K_ProjectFilenameTags))
+	response = llm.AddFileCodeBlockFragment(response, fileName, fileContents)
 	// Only the assistant response is used as a cache breakpoint, the request belongs to the
 	// changing part of the history
 	response.CacheBreakpoint = true
@@ -381,7 +390,6 @@ func Stage4(projectRootDir string,
 			processedFileContents[pendingFile] = fileBodies[0]
 
 			request, response := createStage4ChangesDoneMessages(
-				prCfg,
 				cfg,
 				pendingFile,
 				fileBodies[0],

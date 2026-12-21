@@ -213,6 +213,20 @@ func renderMessagesToGenericAILangChainFormat(filesToMdLangMappings utils.TextMa
 					}
 					builder.WriteString("```")
 					builder.WriteString("\n")
+				case FileCodeBlockFragment:
+					// Each file code block fragment must have a blank line between it and previous text
+					if index > 0 {
+						builder.WriteString("\n")
+					}
+					builder.WriteString("```")
+					builder.WriteString(getMarkdownCodeBlockType(filesToMdLangMappings, fragment.FileName))
+					builder.WriteString("\n")
+					builder.WriteString(fragment.Contents)
+					if fragment.Contents != "" && fragment.Contents[len(fragment.Contents)-1] != '\n' {
+						builder.WriteString("\n")
+					}
+					builder.WriteString("```")
+					builder.WriteString("\n")
 				case TaggedFragment:
 					if index > 0 {
 						builder.WriteString("\n")
@@ -254,8 +268,17 @@ func renderMessagesToGenericAILangChainFormat(filesToMdLangMappings utils.TextMa
 	return result, cacheBreakpointIndices, nil
 }
 
-func RenderMessagesToAIStrings(filesToMdLangMappings utils.TextMatcher[string], messages []Message) ([]string, error) {
-	messageContents, _, err := renderMessagesToGenericAILangChainFormat(filesToMdLangMappings, messages, "", "", false)
+// RenderMessagesToAIStrings converts internal messages into plain text strings that can be sent to
+// an LLM as-is (for example by providers without a native chat-message API).
+//
+// msgPrefix and msgSuffix are applied only to the last rendered message, so callers can wrap the
+// final prompt with provider-specific instructions. The suffix is placed after the whole message
+// body, which means after the trailing newline produced by the last fragment of that message.
+//
+// The last cache breakpoint is never trimmed here, because this helper is only used for inspecting
+// and rendering message contents, not for producing outgoing API requests.
+func RenderMessagesToAIStrings(filesToMdLangMappings utils.TextMatcher[string], messages []Message, msgPrefix, msgSuffix string) ([]string, error) {
+	messageContents, _, err := renderMessagesToGenericAILangChainFormat(filesToMdLangMappings, messages, msgPrefix, msgSuffix, false)
 	if err != nil {
 		return nil, err
 	}
