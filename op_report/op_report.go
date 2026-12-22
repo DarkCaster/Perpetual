@@ -20,7 +20,7 @@ const (
 )
 
 func Run(args []string, logger logging.ILogger) {
-	var help, verbose, trace, excludeTests bool
+	var help, verbose, trace, excludeTests, noRequestSizeLimit bool
 	var reportMode, outputFile, userFilterFile, contextSaving, descFile string
 
 	//TODO: add selection of llm-type and use llm-agnostic message formatting for that particular llm type
@@ -36,8 +36,14 @@ func Run(args []string, logger logging.ILogger) {
 	flags.StringVar(&userFilterFile, "x", "", "Path to user-supplied regex filter-file for filtering out certain files from report")
 	flags.BoolVar(&verbose, "v", false, "Enable debug logging")
 	flags.BoolVar(&trace, "vv", false, "Enable debug and trace logging")
+	llm.RegisterMaxRequestSizeFlag(flags, &noRequestSizeLimit)
 
 	flags.Parse(args)
+
+	if noRequestSizeLimit {
+		llm.SetMaxRequestSizeLimitDisabled(true)
+		logger.Warnln("LLM request size limits are temporarily disabled by the 'nr' flag")
+	}
 
 	// Treat "-" as stdout, same as empty value
 	if outputFile == "-" {
@@ -130,7 +136,7 @@ func Run(args []string, logger logging.ILogger) {
 	var reportMessage llm.Message
 	if strings.ToUpper(reportMode) == "BRIEF" {
 		logger.Debugln("Running 'annotate' operation to update file annotations")
-		op_annotate_params, _ := shared.GetAnnotateAndEmbedCmdLineFlags(userFilterFile, contextSaving, descFile)
+		op_annotate_params, _ := shared.GetAnnotateAndEmbedCmdLineFlags(userFilterFile, contextSaving, descFile, noRequestSizeLimit)
 		logger.Debugln("Rotating log file")
 		if err := llm.RotateLLMRawLogFile(perpetualDir); err != nil {
 			logger.Panicln("Failed to rotate log file:", err)

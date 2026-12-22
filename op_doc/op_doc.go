@@ -25,7 +25,7 @@ func docFlags() *flag.FlagSet {
 }
 
 func Run(args []string, logger logging.ILogger) {
-	var help, verbose, trace, noAnnotate, forceUpload, excludeTests bool
+	var help, verbose, trace, noAnnotate, forceUpload, excludeTests, noRequestSizeLimit bool
 	var inputFile, outputFile, docExample, descFile, mode, userFilterFile, contextSaving string
 	var searchLimit, selectionPasses int
 
@@ -45,7 +45,13 @@ func Run(args []string, logger logging.ILogger) {
 	flags.StringVar(&userFilterFile, "x", "", "Path to user-supplied regex filter-file for filtering out certain files from processing")
 	flags.BoolVar(&verbose, "v", false, "Enable debug logging")
 	flags.BoolVar(&trace, "vv", false, "Enable debug and trace logging")
+	llm.RegisterMaxRequestSizeFlag(flags, &noRequestSizeLimit)
 	flags.Parse(args)
+
+	if noRequestSizeLimit {
+		llm.SetMaxRequestSizeLimitDisabled(true)
+		logger.Warnln("LLM request size limits are temporarily disabled by the 'nr' flag")
+	}
 
 	readFromStdin := inputFile == "" || inputFile == "-"
 	writeToStdout := outputFile == "" || outputFile == "-"
@@ -216,7 +222,7 @@ func Run(args []string, logger logging.ILogger) {
 
 		if !noAnnotate {
 			logger.Debugln("Running 'annotate' operation to update file annotations")
-			op_annotate_params, op_embed_params := shared.GetAnnotateAndEmbedCmdLineFlags(userFilterFile, contextSaving, descFile)
+			op_annotate_params, op_embed_params := shared.GetAnnotateAndEmbedCmdLineFlags(userFilterFile, contextSaving, descFile, noRequestSizeLimit)
 			op_annotate.Run(op_annotate_params, true, logger)
 			op_embed.Run(op_embed_params, true, logger)
 		}

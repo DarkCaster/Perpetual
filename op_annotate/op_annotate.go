@@ -28,6 +28,7 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 	// Setup
 	var help, verbose, trace bool
 	var descFile, inputFile, userFilterFile, contextSaving, mode string
+	var noRequestSizeLimit bool
 
 	flags := annotateFlags()
 	flags.StringVar(&contextSaving, "c", "auto", "Context saving mode, reduce LLM context use for large projects (valid values: auto|off|medium|high)")
@@ -41,7 +42,13 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 	flags.StringVar(&userFilterFile, "x", "", "Path to user-supplied regex filter-file for filtering out certain files from processing")
 	flags.BoolVar(&verbose, "v", false, "Enable debug logging")
 	flags.BoolVar(&trace, "vv", false, "Enable debug and trace logging")
+	llm.RegisterMaxRequestSizeFlag(flags, &noRequestSizeLimit)
 	flags.Parse(args)
+
+	if noRequestSizeLimit {
+		llm.SetMaxRequestSizeLimitDisabled(true)
+		logger.Warnln("LLM request size limits are temporarily disabled by the 'nr' flag")
+	}
 
 	mode = strings.ToUpper(mode)
 	if mode == "" {

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/DarkCaster/Perpetual/config"
+	"github.com/DarkCaster/Perpetual/llm"
 	"github.com/DarkCaster/Perpetual/logging"
 	"github.com/DarkCaster/Perpetual/op_embed"
 )
@@ -75,7 +76,7 @@ func GetLocalSearchLimitsForContextSaving(contextSavingMode string, projectFileC
 	return 0, 0
 }
 
-func GetAnnotateAndEmbedCmdLineFlags(userFilterFile, contextSavingMode, descFile string) ([]string, []string) {
+func GetAnnotateAndEmbedCmdLineFlags(userFilterFile, contextSavingMode, descFile string, noRequestSizeLimit bool) ([]string, []string) {
 	op_annotate_params := []string{"-m", "normal"}
 	op_embed_params := []string{"-m", "normal"}
 	if userFilterFile != "" {
@@ -87,6 +88,10 @@ func GetAnnotateAndEmbedCmdLineFlags(userFilterFile, contextSavingMode, descFile
 	}
 	if descFile != "" {
 		op_annotate_params = append(op_annotate_params, "-df", descFile)
+	}
+	if noRequestSizeLimit {
+		op_annotate_params = append(op_annotate_params, "-"+llm.MaxRequestSizeFlagName)
+		op_embed_params = append(op_embed_params, "-"+llm.MaxRequestSizeFlagName)
 	}
 	return op_annotate_params, op_embed_params
 }

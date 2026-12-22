@@ -119,7 +119,15 @@ func calculateRequestSize(messages []llms.MessageContent) int {
 // maximum. A non-positive limit disables validation. Reaching the configured
 // limit is considered an error, so valid requests must be strictly smaller
 // than the limit.
+//
+// When the process-wide override is active (see SetMaxRequestSizeLimitDisabled,
+// which is driven by the request size override command line flag), the
+// validation is skipped entirely, regardless of the configured limit. While the
+// override is active, the QueryRequestTooLarge status can never be produced.
 func validateRequestSize(requestSize, limit int) error {
+	if IsMaxRequestSizeLimitDisabled() {
+		return nil
+	}
 	if limit <= 0 {
 		return nil
 	}

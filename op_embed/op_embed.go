@@ -28,6 +28,7 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 	var help, verbose, trace, excludeTests bool
 	var inputFile, userFilterFile, mode string
 	var searchLimit int
+	var noRequestSizeLimit bool
 
 	flags := embedFlags()
 	flags.BoolVar(&help, "h", false, "Show usage")
@@ -43,7 +44,13 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 	flags.StringVar(&userFilterFile, "x", "", "Path to user-supplied regex filter-file for filtering out certain files from processing")
 	flags.BoolVar(&verbose, "v", false, "Enable debug logging")
 	flags.BoolVar(&trace, "vv", false, "Enable debug and trace logging")
+	llm.RegisterMaxRequestSizeFlag(flags, &noRequestSizeLimit)
 	flags.Parse(args)
+
+	if noRequestSizeLimit {
+		llm.SetMaxRequestSizeLimitDisabled(true)
+		logger.Warnln("LLM request size limits are temporarily disabled by the 'nr' flag")
+	}
 
 	mode = strings.ToUpper(mode)
 	if mode == "" {

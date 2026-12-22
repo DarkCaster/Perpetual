@@ -169,7 +169,14 @@ func TestCacheBreakpointTrimmingDoesNotAffectRequestSize(t *testing.T) {
 	}
 }
 
+// TestValidateRequestSize covers the configured request size limit handling. The process-wide
+// override state must be explicitly cleared before running the cases, so the assertions always
+// describe the default behaviour of the validation.
 func TestValidateRequestSize(t *testing.T) {
+	// Do not leak the global override state from other test cases
+	defer ClearMaxRequestSizeLimitOverride()
+	ClearMaxRequestSizeLimitOverride()
+
 	testCases := []struct {
 		name        string
 		requestSize int
@@ -180,6 +187,12 @@ func TestValidateRequestSize(t *testing.T) {
 			name:        "disabled limit",
 			requestSize: 1000,
 			limit:       0,
+			wantError:   false,
+		},
+		{
+			name:        "negative limit disables validation",
+			requestSize: 1000,
+			limit:       -1,
 			wantError:   false,
 		},
 		{
@@ -225,7 +238,12 @@ func TestValidateRequestSize(t *testing.T) {
 	}
 }
 
+// TestValidateRequestSizeErrorIncludesSizeAndLimit checks that the produced error message carries
+// both the actual request size and the configured limit, so users can adjust their configuration.
 func TestValidateRequestSizeErrorIncludesSizeAndLimit(t *testing.T) {
+	defer ClearMaxRequestSizeLimitOverride()
+	ClearMaxRequestSizeLimitOverride()
+
 	err := validateRequestSize(12, 10)
 	if err == nil {
 		t.Fatal("validateRequestSize() returned nil, want error")
@@ -237,5 +255,108 @@ func TestValidateRequestSizeErrorIncludesSizeAndLimit(t *testing.T) {
 	}
 	if !strings.Contains(message, "10") {
 		t.Errorf("error %q does not contain request size limit", message)
+	}
+}
+
+// TestValidateRequestSizeWithOverrideDisabledLimits checks that the command line override
+// temporarily disables the request size limits configured through the "*_MAX_REQUEST_SIZE"
+// environment variables, and that the default validation resumes after the override is cleared.
+func TestValidateRequestSizeWithOverrideDisabledLimits(t *testing.T) {
+	// Restore the default behaviour even if the test fails midway
+	defer ClearMaxRequestSizeLimitOverride()
+	ClearMaxRequestSizeLimitOverride()
+
+	testCases := []struct {
+		name        string
+		requestSize int
+		limit       int
+	}{
+		{
+			name:        "below limit",
+			requestSize: 4,
+			limit:       5,
+		},
+		{
+			name:        "exact limit",
+			requestSize: 5,
+			limit:       5,
+		},
+		{
+			name:        "over limit",
+			requestSize: 6,
+			limit:       5,
+		},
+		{
+			name:        "much larger request with a small limit",
+			requestSize: 1000000,
+			limit:       100,
+		},
+		{
+			name:        "disabled limit stays disabled",
+			requestSize: 1000000,
+			limit:       0,
+		},
+		{
+			name:        "negative limit stays disabled",
+			requestSize: 1000000,
+			limit:       -1,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			SetMaxRequestSizeLimitDisabled(true)
+			if !IsMaxRequestSizeLimitDisabled() {
+				t.Fatal("request size override was not enabled")
+			}
+
+			if err := validateRequestSize(tc.requestSize, tc.limit); err != nil {
+				t.Fatalf(
+					"validateRequestSize(%d, %d) returned error %v while the override is active, want nil",
+					tc.requestSize,
+					tc.limit,
+					err,
+				)
+			}
+		})
+	}
+
+	// The override is cleared by the deferred call, so the default behaviour must be back
+	ClearMaxRequestSizeLimitOverride()
+	if err := validateRequestSize(1000000, 100); err == nil {
+		t.Fatal("validateRequestSize() returned nil after the override was cleared, want error")
+	}
+	if err := validateRequestSize(4, 5); err != nil {
+		t.Fatalf("validateRequestSize(4, 5) returned error %v after the override was cleared, want nil", err)
+	}
+}
+
+// TestRequestSizeOverrideDoesNotAffectCalculatedSize verifies that the override only suppresses
+// the validation and never changes the calculated request size of the rendered messages.
+func TestRequestSizeOverrideDoesNotAffectCalculatedSize(t *testing.T) {
+	defer ClearMaxRequestSizeLimitOverride()
+	ClearMaxRequestSizeLimitOverride()
+
+	sourceMessages := []Message{
+		AddPlainTextFragment(NewMessage(UserRequest), "description"),
+		AddFileFragment(NewMessage(SimulatedAIResponse), "main.go", "package main\n", utils.TagPair{Left: "<filename>", Right: "</filename>"}),
+	}
+
+	rendered, _, err := renderMessagesToGenericAILangChainFormat(nil, sourceMessages, "", "", false)
+	if err != nil {
+		t.Fatalf("renderMessagesToGenericAILangChainFormat() returned error: %v", err)
+	}
+
+	sizeWithoutOverride := calculateRequestSize(rendered)
+
+	SetMaxRequestSizeLimitDisabled(true)
+	sizeWithOverride := calculateRequestSize(rendered)
+	ClearMaxRequestSizeLimitOverride()
+
+	if sizeWithoutOverride != sizeWithOverride {
+		t.Fatalf("request size changed by the override: without = %d, with = %d", sizeWithoutOverride, sizeWithOverride)
+	}
+	if sizeWithoutOverride < 1 {
+		t.Fatalf("calculated request size = %d, want a positive value", sizeWithoutOverride)
 	}
 }

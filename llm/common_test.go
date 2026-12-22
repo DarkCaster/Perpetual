@@ -3,6 +3,7 @@ package llm
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"slices"
 	"strings"
 	"testing"
@@ -725,5 +726,172 @@ func TestProviderMaxRequestSizeConfiguration(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestMaxRequestSizeLimitOverrideState covers the process-wide request size override state helpers.
+func TestMaxRequestSizeLimitOverrideState(t *testing.T) {
+	// Make sure the state does not leak from previously executed tests
+	defer ClearMaxRequestSizeLimitOverride()
+
+	ClearMaxRequestSizeLimitOverride()
+	if IsMaxRequestSizeLimitDisabled() {
+		t.Fatal("request size override is enabled by default, want disabled")
+	}
+
+	SetMaxRequestSizeLimitDisabled(true)
+	if !IsMaxRequestSizeLimitDisabled() {
+		t.Fatal("request size override was not enabled by SetMaxRequestSizeLimitDisabled(true)")
+	}
+
+	// Setting the same value again must keep the override active
+	SetMaxRequestSizeLimitDisabled(true)
+	if !IsMaxRequestSizeLimitDisabled() {
+		t.Fatal("request size override was reset by repeated enable call")
+	}
+
+	SetMaxRequestSizeLimitDisabled(false)
+	if IsMaxRequestSizeLimitDisabled() {
+		t.Fatal("request size override was not disabled by SetMaxRequestSizeLimitDisabled(false)")
+	}
+
+	SetMaxRequestSizeLimitDisabled(true)
+	ClearMaxRequestSizeLimitOverride()
+	if IsMaxRequestSizeLimitDisabled() {
+		t.Fatal("ClearMaxRequestSizeLimitOverride() did not restore default behaviour")
+	}
+}
+
+// TestMaxRequestSizeLimitOverrideSuppressesValidation verifies that the override fully suppresses the
+// request size validation, and that validation resumes after the override is switched off.
+func TestMaxRequestSizeLimitOverrideSuppressesValidation(t *testing.T) {
+	defer ClearMaxRequestSizeLimitOverride()
+
+	// Baseline: the configured limit is enforced
+	if err := validateRequestSize(12, 10); err == nil {
+		t.Fatal("validateRequestSize() returned nil for over-limit request, want error")
+	}
+
+	SetMaxRequestSizeLimitDisabled(true)
+	if !IsMaxRequestSizeLimitDisabled() {
+		t.Fatal("request size override was not enabled")
+	}
+
+	// With the override active, no request can be rejected, even the ones over the limit
+	if err := validateRequestSize(12, 10); err != nil {
+		t.Fatalf("validateRequestSize() returned error %v while override is active, want nil", err)
+	}
+	// Exact limit and zero limit cases must behave the same way under the override
+	if err := validateRequestSize(10, 10); err != nil {
+		t.Fatalf("validateRequestSize() returned error %v at exact limit while override is active, want nil", err)
+	}
+	if err := validateRequestSize(1, 0); err != nil {
+		t.Fatalf("validateRequestSize() returned error %v for disabled limit while override is active, want nil", err)
+	}
+
+	ClearMaxRequestSizeLimitOverride()
+	if err := validateRequestSize(12, 10); err == nil {
+		t.Fatal("validateRequestSize() returned nil after override was cleared, want error")
+	}
+}
+
+// TestMaxRequestSizeFlagNameIsShort covers the flag name requirements: it must be one or two
+// characters long and must not be shared with any other operation flag.
+func TestMaxRequestSizeFlagNameIsShort(t *testing.T) {
+	name := MaxRequestSizeFlagName
+	if len(name) < 1 || len(name) > 2 {
+		t.Fatalf("request size flag name %q must be 1-2 characters long", name)
+	}
+	if strings.ToLower(name) != name {
+		t.Fatalf("request size flag name %q must be lowercase", name)
+	}
+
+	// Flags already used by other operations. The request size flag must not collide with any of them.
+	otherFlags := []string{
+		// annotate
+		"c", "df", "h", "i", "m", "x", "v", "vv",
+		// doc
+		"n", "o", "e", "f", "s", "sp", "u",
+		// embed
+		// explain
+		"a",
+		// implement
+		"p", "ni",
+		// onboard
+		"km", "k",
+		// project
+		"l", "ex",
+		// report
+		// stash
+		"t",
+	}
+	for _, other := range otherFlags {
+		if name == other {
+			t.Fatalf("request size flag name %q collides with the flag used by another operation", name)
+		}
+	}
+}
+
+// TestRegisterMaxRequestSizeFlag verifies that operations register the flag through the shared
+// helper with a consistent name and help text.
+func TestRegisterMaxRequestSizeFlag(t *testing.T) {
+	flags := flag.NewFlagSet("test", flag.ContinueOnError)
+	var noRequestSizeLimit bool
+	RegisterMaxRequestSizeFlag(flags, &noRequestSizeLimit)
+
+	registered := flags.Lookup(MaxRequestSizeFlagName)
+	if registered == nil {
+		t.Fatalf("flag %q was not registered by RegisterMaxRequestSizeFlag()", MaxRequestSizeFlagName)
+	}
+	if registered.Usage != MaxRequestSizeFlagHelp {
+		t.Errorf("registered flag usage = %q, want %q", registered.Usage, MaxRequestSizeFlagHelp)
+	}
+	if noRequestSizeLimit {
+		t.Error("request size override must be disabled by default")
+	}
+
+	// Default value, flag not passed
+	if err := flags.Parse([]string{}); err != nil {
+		t.Fatalf("Parse() returned error: %v", err)
+	}
+	if noRequestSizeLimit {
+		t.Error("request size override must stay disabled when the flag is not passed")
+	}
+
+	// Flag passed explicitly
+	flags = flag.NewFlagSet("test", flag.ContinueOnError)
+	noRequestSizeLimit = false
+	RegisterMaxRequestSizeFlag(flags, &noRequestSizeLimit)
+	if err := flags.Parse([]string{"-" + MaxRequestSizeFlagName}); err != nil {
+		t.Fatalf("Parse() returned error: %v", err)
+	}
+	if !noRequestSizeLimit {
+		t.Fatalf("request size override must be enabled when the %q flag is passed", MaxRequestSizeFlagName)
+	}
+
+	// The help text must be present in the usage output of every operation
+	var usage strings.Builder
+	flags.SetOutput(&usage)
+	flags.Usage()
+	if !strings.Contains(usage.String(), MaxRequestSizeFlagHelp) {
+		t.Errorf("usage output does not contain the flag help text: %q", usage.String())
+	}
+}
+
+// TestRegisterMaxRequestSizeFlagNilSafety verifies that the helper does not panic when called with
+// nil arguments, so operations may call it unconditionally.
+func TestRegisterMaxRequestSizeFlagNilSafety(t *testing.T) {
+	RegisterMaxRequestSizeFlag(nil, nil)
+
+	flags := flag.NewFlagSet("test", flag.ContinueOnError)
+	RegisterMaxRequestSizeFlag(flags, nil)
+	if flags.Lookup(MaxRequestSizeFlagName) != nil {
+		t.Error("flag must not be registered when the target pointer is nil")
+	}
+
+	var target bool
+	RegisterMaxRequestSizeFlag(nil, &target)
+	if target {
+		t.Error("target must not be modified when the flag set is nil")
 	}
 }
