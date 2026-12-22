@@ -24,7 +24,6 @@ Starting from **v3.0.0**, the following versioning policy is implemented:
 General improvements:
 
 - Add support for retrying the selected OpenAI service tier several times before switching to the fallback tier.
-- Add flag to disable request size limits for invocation.
 
 Improve local trimmed-down fork of langchaingo library:
 
@@ -63,7 +62,7 @@ Improve local trimmed-down fork of langchaingo library:
 - Added optional 2-step approach for `implement` operation (controlled with `-p` flag). Suitable when using `Perpetual` from an external agent or UI: the 1st step generates a work plan for the task and presents it to the user/agent; the 2nd step performs the actual code generation according to the plan. The generated work plan and the list of scheduled file changes can be written to stdout or to a file with the `-o` flag.
 - Added support for explicit prompt caching for OpenAI, Generic and Anthropic providers. Use it to reduce costs (more effective if using same model+effort+provider combination for different operations), explicit cache breakpoints also written to the `.message_log.txt`.
 - Store already implemented file-changes at the `implement` stage 4 as separate messages in the message history to improve LLM prefix caching.
-- Added optional per-provider/per-operation maximum request size safeguard env-options (see example `*.env` files).
+- Added optional per-provider/per-operation maximum request size safeguard env-options (see example `*.env` files), added cmdline flag to disable request size limits.
 - Updated `.env.example` for the Anthropic provider with support for new models.
 - Added adaptive thinking support for the Anthropic provider with a settable budget.
 - Updated `.env.example` for the OpenAI provider: set up new models for different operations and stages.
