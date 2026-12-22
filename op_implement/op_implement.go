@@ -27,7 +27,7 @@ func implementFlags() *flag.FlagSet {
 }
 
 func Run(args []string, logger logging.ILogger) {
-	var forceUpload, help, noAnnotate, noIncrMode, verbose, trace, excludeTests, noRequestSizeLimit bool
+	var forceUpload, help, noAnnotate, noIncrMode, verbose, trace, excludeTests, noRequestSizeLimit, newFirst bool
 	var mode, descFile, inputFile, userFilterFile, contextSaving, stepMode, outputFile string
 	var searchLimit, selectionPasses int
 
@@ -48,6 +48,7 @@ func Run(args []string, logger logging.ILogger) {
 	flags.StringVar(&inputFile, "i", "", "Path to a text file (plain text or Markdown) with task to implement for task mode ('-m task'). If empty or '-' then read task from stdin")
 	flags.BoolVar(&noAnnotate, "n", false, "No annotate mode: skip re-annotating of changed files and use current annotations if any")
 	flags.BoolVar(&noIncrMode, "ni", false, "No incremental mode: disable using incremental 'search-and-replace' mode when generating file changes")
+	flags.BoolVar(&newFirst, "nf", false, "Process files intended for creation before other edits, by default (if flag omitted) files will be processed in the order suggested by LLM")
 	flags.BoolVar(&forceUpload, "f", false, "Disable 'no-upload' file-filter and upload such files for review and processing if reqested")
 	flags.IntVar(&searchLimit, "s", 5, "Limit number of files related to the task returned by local search (0 = disable local search, only use LLM-requested files)")
 	flags.IntVar(&selectionPasses, "sp", 1, "Set number of passes for related files selection at stage 1")
@@ -461,6 +462,7 @@ func Run(args []string, logger logging.ILogger) {
 			implementConfig,
 			projectConfig.TextMatcherString(config.K_ProjectMdCodeMappings),
 			planningMode,
+			newFirst,
 			allFileNames,
 			projectConfig.RegexpArray(config.K_ProjectFilesWhitelist),
 			projectFilesBlacklist,

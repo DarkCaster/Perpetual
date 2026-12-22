@@ -18,6 +18,7 @@ func Stage3(projectRootDir string,
 	opCfg config.Config,
 	filesToMdLangMappings utils.TextMatcher[string],
 	planningMode bool,
+	newFirst bool,
 	allFileNames []string,
 	projectFilesWhitelist []*regexp.Regexp,
 	projectFilesBlacklist []*regexp.Regexp,
@@ -256,12 +257,20 @@ func Stage3(projectRootDir string,
 							appendUnexpectedExistingFile(file, true) // Even files marked with no-upload should be added to avoid its corruption
 							otherFilesToModify = append(otherFilesToModify, file)
 						} else {
-							//insert new files to the beginning of file-list
-							otherFilesToModify = slices.Insert(otherFilesToModify, newFilesIndex, file)
-							//extra protection against adding non-existent file to context if attempting to delete it later
-							alreadyAddedUnexpectedFiles[file] = struct{}{}
-							newFilesIndex++
-							logger.Infoln(file, "(new file)")
+							if newFirst {
+								//insert new files to the beginning of file-list
+								otherFilesToModify = slices.Insert(otherFilesToModify, newFilesIndex, file)
+								//extra protection against adding non-existent file to context if attempting to delete it later
+								alreadyAddedUnexpectedFiles[file] = struct{}{}
+								newFilesIndex++
+								logger.Infoln(file, "(new file)")
+							} else {
+								//append new files to the end of file-list
+								otherFilesToModify = append(otherFilesToModify, file)
+								//extra protection against adding non-existent file to context if attempting to delete it later
+								alreadyAddedUnexpectedFiles[file] = struct{}{}
+								logger.Infoln(file, "(new file)")
+							}
 						}
 					}
 				}
