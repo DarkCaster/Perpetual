@@ -169,8 +169,6 @@ const defaultAIAcknowledge = "Understood. What's next?"
 
 const defaultAISystemPromptAcknowledge = "Understood. I will respond accordingly in my subsequent replies."
 
-const defaultAIImplementStage4ChangesDonePrompt = "Implement the required code for the following file: \"###FILENAME###\". Output the entire file with the code you implemented in a single Markdown code block. Include nothing else. The file is saved automatically after your response; when making edits to subsequent files, consider this file to be the current version."
-
 var defaultFileNameTagsRegexps = []string{"(?m)\\s*<filename>\\n?", "(?m)<\\/filename>\\s*$?"}
 var defaultFileNameTags = []string{"<filename>", "</filename>"}
 var defaultDeleteTagsRegexps = []string{"(?m)\\s*<delete>\\n?", "(?m)<\\/delete>\\s*$?"}
@@ -212,7 +210,8 @@ func getDefaultImplementConfigTemplate() map[string]any {
 	result[config.K_ImplementStage3ExtraFilesPrompt] = "Below are the contents of additional source code files that may be relevant to the tasks."
 
 	// stage 4
-	result[config.K_ImplementStage4ChangesDonePrompt] = defaultAIImplementStage4ChangesDonePrompt
+	result[config.K_ImplementStage4ChangesDonePrompt] = "Here is the content of the source code file \"###FILENAME###\" with the changes already implemented."
+	result[config.K_ImplementStage4ChangesDoneResponse] = "Understood. What's next?"
 	result[config.K_ImplementStage4ProcessPrompt] = "Implement the required code for the following file: \"###FILENAME###\". Output the entire file with the code you implemented. The response must only contain that file with implemented code as code-block and nothing else."
 	result[config.K_ImplementStage4ContinuePrompt] = "You previous response hit token limit. Continue generating code right from the point where it stopped. Do not repeat already generated fragment in your response."
 	result[config.K_ImplementStage4ProcessIncrPrompt] = "Implement the required code for the following file: \"###FILENAME###\". Output your changes as one or more search-and-replace blocks in following format:\n\nSEARCH>>>\n<several consecutive lines of code from file needed to show the exact location where your changes will be made>\n<<<REPLACE>>>\n<lines of code with your changes implemented that will replace the lines of code above>\n<<<DONE\n\n\n\nImportant notes:\n\n- If you believe a file requires changes that cannot be efficiently packaged into search-and-replace blocks as described above, you can output the entire file at once with code markup (```), with all required changes included.\n- Be careful with indentation: do not remove leading spaces or tabs inside search-and-replace blocks, do not accidentally replace tabs with spaces and vice versa.\n- Do not use code markup (```) inside search-and-replace blocks.\n- Reply either with search-and-replace blocks or with the entire file with the changes made.\n"

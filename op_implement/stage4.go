@@ -12,55 +12,30 @@ import (
 
 // createStage4ChangesDoneMessages creates a pair of messages that records the completed result of
 // implementing the planned changes in a single file:
-//
-//   - a user request containing the instruction to apply the planned changes to the file;
-//   - a simulated assistant response built directly from the complete resulting file contents as a
-//     fenced Markdown code block, marked as a cache breakpoint.
-//
-// Neither message mentions xml-like filename tags. No real edit request asks the model to return
-// filename tags, so the synthetic history must not contradict the outgoing requests: doing so makes
-// the model emit stray filename tags before or even inside the code block. The filename still
-// travels inside the request (substituted into the prompt template, or appended as plain text on
-// template error) and inside the response fragment, where it only selects the language of the
-// emitted code block.
-//
-// Because the pair is self-contained and never modifies previously produced messages, the stage4
-// message history stays append-only and the generated prefix remains unchanged between requests,
-// which keeps explicit and implicit prefix-caching opportunities intact.
-func createStage4ChangesDoneMessages(
-	cfg config.Config,
-	fileName string,
-	fileContents string,
-	logger logging.ILogger,
-) (llm.Message, llm.Message) {
-	// Create the request message with the changes instruction
-	request := llm.NewMessage(llm.UserRequest)
+// - a user statement containing the filename and its full content of a file that was already processed by the LLM
+// - a simulated assistant ack response
+func createStage4ChangesDoneMessages(cfg config.Config, fileName string, fileContents string, logger logging.ILogger) (llm.Message, llm.Message) {
+	// Create user message with the statement and updated file content
+	statement := llm.NewMessage(llm.UserRequest)
 	changesDonePrompt := cfg.String(config.K_ImplementStage4ChangesDonePrompt)
-	requestText, err := utils.ReplaceTagRx(
-		changesDonePrompt,
-		cfg.Regexp(config.K_ImplementFilenameEmbedRx),
-		fileName)
-	if err != nil {
-		// The stage4 changes-done prompt template must contain the filename tag used for automatic
-		// filename substitution, so provide the filename separately as plain text. Filename tags are
-		// deliberately not used here, because the generated history must stay consistent with the
-		// real edit requests, which never mention xml-like tags.
-		logger.Errorln("Stage4 changes-done prompt template must contain the filename tag for filename auto-substitution:", err)
-		request = llm.AddPlainTextFragment(request, changesDonePrompt)
-		request = llm.AddPlainTextFragment(request, fmt.Sprintf("File: %s", fileName))
+	// Replace filename placeholder and handle failure if prompt lacks it
+	requestText, err := utils.ReplaceTagRx(changesDonePrompt, cfg.Regexp(config.K_ImplementFilenameEmbedRx), fileName)
+	if err == nil {
+		// Good statement prompt with properly substituted filename
+		statement = llm.AddPlainTextFragment(statement, requestText)
 	} else {
-		request = llm.AddPlainTextFragment(request, requestText)
+		// Too late to abort at this point: we already paid some money on LLM requests
+		logger.Errorln("Stage4 changes-done prompt lacks proper filename tag placeholder:", err)
+		// Instead, try manually adding the filename to the end of the prompt, hoping that the LLM will understand it
+		statement = llm.AddPlainTextFragment(llm.AddPlainTextFragment(statement, changesDonePrompt), fmt.Sprintf("File: \"%s\"", fileName))
 	}
-
-	// Create the simulated response message with the resulting file contents, rendered as a plain
-	// fenced code block without any filename tags around the filename
-	response := llm.NewMessage(llm.SimulatedAIResponse)
-	response = llm.AddFileCodeBlockFragment(response, fileName, fileContents)
-	// Only the assistant response is used as a cache breakpoint, the request belongs to the
-	// changing part of the history
+	// Append file contents
+	statement = llm.AddFileCodeBlockFragment(statement, fileName, fileContents)
+	// Create the simulated response with ack message, TODO: define dedicated prompt at config for ACK response
+	response := llm.AddPlainTextFragment(llm.NewMessage(llm.SimulatedAIResponse), cfg.String(config.K_ImplementStage4ChangesDoneResponse))
+	// History would not change here, set cache breakpoint
 	response.CacheBreakpoint = true
-
-	return request, response
+	return statement, response
 }
 
 // Perform the actual code implementation process based on the Stage 2 and 3 answers, which includes the contents of other files related to the files for which we need to implement the code and extra reasonings (if enabled).

@@ -47,6 +47,7 @@ func GetImplementConfigTemplate() map[string]any {
 	result[K_ImplementStage3PlanningPrompt] = templateString
 	// stage 4
 	result[K_ImplementStage4ChangesDonePrompt] = templateString
+	result[K_ImplementStage4ChangesDoneResponse] = templateString
 	result[K_ImplementStage4ProcessPrompt] = templateString
 	result[K_ImplementStage4ContinuePrompt] = templateString
 	result[K_ImplementStage4ProcessIncrPrompt] = templateString

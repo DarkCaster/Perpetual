@@ -13,9 +13,6 @@ import (
 	"github.com/DarkCaster/Perpetual/utils"
 )
 
-// testLogger is a minimal no-op implementation of logging.ILogger used for testing.
-// Panic-level methods actually panic (after formatting the message), so that unexpected
-// error conditions inside Init are still surfaced as test failures.
 type testLogger struct{}
 
 func (l *testLogger) Panicln(v ...any) {
@@ -143,10 +140,6 @@ func TestInitDescriptionFileSaved(t *testing.T) {
 	}
 }
 
-// TestInitStage4ChangesDoneTemplates verifies that the generated implement configuration
-// contains the stage4 "changes done" prompt template that drives the append-only completed-file
-// message history, that it does not mention xml-like filename tags (so the synthetic history
-// does not contradict the real edit requests), and that the configuration loads successfully.
 func TestInitStage4ChangesDoneTemplates(t *testing.T) {
 	tempDir := t.TempDir()
 	perpetualDir := filepath.Join(tempDir, ".perpetual")
@@ -177,11 +170,7 @@ func TestInitStage4ChangesDoneTemplates(t *testing.T) {
 	if !strings.Contains(prompt, "###FILENAME###") {
 		t.Errorf("%s must contain the ###FILENAME### placeholder, got: %q", config.K_ImplementStage4ChangesDonePrompt, prompt)
 	}
-	if !strings.Contains(strings.ToLower(prompt), "code block") {
-		t.Errorf("%s must instruct to return the file as a code block, got: %q", config.K_ImplementStage4ChangesDonePrompt, prompt)
-	}
-	// No real edit request requires xml-like tags, so the completed-file request must not ask for
-	// filename tags: the synthetic history must not contradict the outgoing requests.
+
 	if strings.Contains(strings.ToLower(prompt), "filename tags") {
 		t.Errorf("%s must not mention filename tags, got: %q", config.K_ImplementStage4ChangesDonePrompt, prompt)
 	}
@@ -189,14 +178,15 @@ func TestInitStage4ChangesDoneTemplates(t *testing.T) {
 		t.Errorf("%s must not contain filename tag pairs, got: %q", config.K_ImplementStage4ChangesDonePrompt, prompt)
 	}
 
-	// The completed-file response is built directly from the resulting file contents rendered as a
-	// plain fenced code block, so the response text template is no longer part of the operation
-	// configuration
-	if _, exist := rawConfig["stage4_changes_done_response"]; exist {
-		t.Errorf("implement config must not contain the obsolete stage4 changes-done response template key")
+	responseRaw, ok := rawConfig[config.K_ImplementStage4ChangesDoneResponse]
+	if !ok {
+		t.Fatalf("implement config does not contain %s key", config.K_ImplementStage4ChangesDoneResponse)
+	}
+	_, ok = responseRaw.(string)
+	if !ok {
+		t.Fatalf("%s is not a string, got %T", config.K_ImplementStage4ChangesDoneResponse, responseRaw)
 	}
 
-	// Verify the configuration loads through the config loader and exposes the same values
 	loadedConfig := config.LoadOpImplementConfig(perpetualDir, &testLogger{})
 
 	loadedPrompt := loadedConfig.String(config.K_ImplementStage4ChangesDonePrompt)
@@ -204,7 +194,6 @@ func TestInitStage4ChangesDoneTemplates(t *testing.T) {
 		t.Errorf("loaded %s mismatch, got %q, want %q", config.K_ImplementStage4ChangesDonePrompt, loadedPrompt, prompt)
 	}
 
-	// Verify the filename embedding regexp compiles and matches the placeholder inside the prompt
 	filenameRx := loadedConfig.Regexp(config.K_ImplementFilenameEmbedRx)
 	if filenameRx == nil {
 		t.Fatalf("%s regexp is nil", config.K_ImplementFilenameEmbedRx)
@@ -213,8 +202,6 @@ func TestInitStage4ChangesDoneTemplates(t *testing.T) {
 		t.Errorf("%s regexp does not match the generated %s prompt: %q", config.K_ImplementFilenameEmbedRx, config.K_ImplementStage4ChangesDonePrompt, loadedPrompt)
 	}
 
-	// None of the real stage4 edit requests may mention filename tags either, otherwise the
-	// synthetic completed-file history and the outgoing requests would contradict each other
 	for _, key := range []string{
 		config.K_ImplementStage4ProcessPrompt,
 		config.K_ImplementStage4ProcessIncrPrompt,
