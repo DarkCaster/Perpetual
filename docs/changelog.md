@@ -28,7 +28,6 @@ General improvements:
 Improve local trimmed-down fork of langchaingo library:
 
 - Implement missing features currently handled by `llm/mitmHTTPClient.go` - natively, inside the library;
-- Add support for sending requests via Socks5 proxy with optional auth;
 - (Maybe) Implement support for OpenAI Responses API - currently there are no significant advantages to using it (artificially structuring the message history on each step to reduce the context use negates the benefits of storing and transmitting encrypted reasonings, also not using tool-calling allowing us to use reasoning efforts with completions API).
 
 (Maybe) Improve incremental-mode file change generation for the `implement` operation (in addition to the current search-and-replace format):
@@ -71,6 +70,7 @@ Improve local trimmed-down fork of langchaingo library:
 - Reworked logging to always go to stderr; stdout is only used for output intended for the user/agent/UI: reports, work plan, file-lists, etc.
 - Improved default configuration for dotnet platform: added support for SQL scripts (`*.sql`) used for SQL database definitions and migrations.
 - Changed langchaingo library dependency: bundled local trimmed-down version of the library for future improvements, because upstream library development seems to be stopped.
+- Added support for sending requests via Socks5 proxy with optional auth, per profile.
 - Added `SKILL.md` file for use with the external agents.
 - Release archives now include launcher scripts (`Perpetual.sh` for Linux and `Perpetual.bat` for Windows) that detect the current OS and CPU architecture and run the matching binary located next to the script, so binaries for different architectures can be shipped side by side.
 
