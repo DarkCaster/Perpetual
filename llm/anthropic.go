@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,6 +41,7 @@ type AnthropicLLMConnector struct {
 	RateLimitDelayS       int
 	CacheConfig           string
 	MinCacheReps          int
+	socks5Transport       http.RoundTripper
 }
 
 func NewAnthropicLLMConnectorFromEnv(
@@ -191,6 +193,11 @@ func NewAnthropicLLMConnectorFromEnv(
 		debug.Add("cache min reps", minCacheReps)
 	}
 
+	socks5Transport, err := newSOCKS5TransportFromEnv(prefix, &debug)
+	if err != nil {
+		return nil, err
+	}
+
 	return &AnthropicLLMConnector{
 		Subprofile:            subprofile,
 		BaseURL:               customBaseURL,
@@ -210,6 +217,7 @@ func NewAnthropicLLMConnectorFromEnv(
 		RateLimitDelayS:       0,
 		CacheConfig:           cacheConfig,
 		MinCacheReps:          minCacheReps,
+		socks5Transport:       socks5Transport,
 	}, nil
 }
 
@@ -269,7 +277,7 @@ func (p *AnthropicLLMConnector) Query(allowCaching bool, trimLastCacheBreakpoint
 	}
 
 	responseStreamCollector := newAnthropicStreamCollector()
-	mitmClient := newMitmHTTPClient([]responseCollector{responseStreamCollector}, transformers)
+	mitmClient := newMitmHTTPClient([]responseCollector{responseStreamCollector}, transformers, p.socks5Transport)
 	anthropicOptions = append(anthropicOptions, anthropic.WithHTTPClient(mitmClient))
 
 	// Create backup of env vars and unset them

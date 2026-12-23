@@ -37,6 +37,12 @@ GENERIC_BASE_URL="https://api.deepseek.com/v1" # official deep-seek (https://www
 # Deprecated:
 # GENERIC_API_KEY="<token>" # will work same as GENERIC_AUTH
 
+# Optional SOCKS5 proxy for all requests in this profile.
+# Leave SOCKS5_ADDR unset to disable the proxy. If set, it must be a nonempty.
+# If the configured proxy fails, requests do not fall back to a direct connection.
+# GENERIC_SOCKS5_ADDR="proxy.example.com:1080" # use [address]:port for IPv6
+# GENERIC_SOCKS5_AUTH="<login>:<password>" # optional
+
 # Streaming support: 0 - disabled (default), 1 - enabled. Value depends on provider support and/or model.
 # May affect error-handling, timeouts and costs.
 # GENERIC_ENABLE_STREAMING_OP_ANNOTATE="0"

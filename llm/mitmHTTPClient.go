@@ -317,10 +317,16 @@ func (p *statusCodeCollector) CollectResponse(requestTime time.Time, response *h
 	return nil
 }
 
-func newMitmHTTPClient(collectors []responseCollector, transformers []requestTransformer) *http.Client {
+// newMitmHTTPClient accepts an optional underlying transport. If omitted or
+// nil, it uses http.DefaultTransport.
+func newMitmHTTPClient(collectors []responseCollector, transformers []requestTransformer, baseTransport ...http.RoundTripper) *http.Client {
+	transport := http.DefaultTransport
+	if len(baseTransport) > 0 && baseTransport[0] != nil {
+		transport = baseTransport[0]
+	}
 	return &http.Client{
 		Transport: &mitmTransport{
-			Transport:    http.DefaultTransport,
+			Transport:    transport,
 			Transformers: transformers,
 			Collectors:   collectors,
 		},

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -52,6 +53,7 @@ type OpenAILLMConnector struct {
 	CacheConfig                  string
 	CacheKey                     string
 	MinCacheReps                 int
+	socks5Transport              http.RoundTripper
 }
 
 func NewOpenAILLMConnectorFromEnv(
@@ -286,6 +288,11 @@ func NewOpenAILLMConnectorFromEnv(
 		debug.Add("service tier fallback", fallbackTier)
 	}
 
+	socks5Transport, err := newSOCKS5TransportFromEnv(prefix, &debug)
+	if err != nil {
+		return nil, err
+	}
+
 	return &OpenAILLMConnector{
 		Subprofile:                   subprofile,
 		BaseURL:                      customBaseURL,
@@ -316,6 +323,7 @@ func NewOpenAILLMConnectorFromEnv(
 		CacheConfig:                  cacheConfig,
 		CacheKey:                     cacheKey,
 		MinCacheReps:                 minCacheReps,
+		socks5Transport:              socks5Transport,
 	}, nil
 }
 
@@ -356,7 +364,7 @@ func (p *OpenAILLMConnector) CreateEmbeddings(mode EmbedMode, tag, content strin
 	}
 
 	statusCodeCollector := newStatusCodeCollector()
-	mitmClient := newMitmHTTPClient([]responseCollector{statusCodeCollector}, transformers)
+	mitmClient := newMitmHTTPClient([]responseCollector{statusCodeCollector}, transformers, p.socks5Transport)
 	openAiOptions = append(openAiOptions, openai.WithHTTPClient(mitmClient))
 	if p.EmbedDimensions > 0 {
 		openAiOptions = append(openAiOptions, openai.WithEmbeddingDimensions(p.EmbedDimensions))
@@ -403,10 +411,12 @@ func (p *OpenAILLMConnector) CreateEmbeddings(mode EmbedMode, tag, content strin
 		chunks,
 	)
 
-	if len(embeddings) > 0 {
-		p.RawMessageLogger("\nVectors dimension count: %d", len(embeddings[0]))
+	if p.RawMessageLogger != nil {
+		if len(embeddings) > 0 {
+			p.RawMessageLogger("\nVectors dimension count: %d", len(embeddings[0]))
+		}
+		p.RawMessageLogger("\n\n\n")
 	}
-	p.RawMessageLogger("\n\n\n")
 
 	// Process status codes for rate limiting
 	switch statusCodeCollector.StatusCode {
@@ -610,7 +620,7 @@ func (p *OpenAILLMConnector) Query(allowCaching bool, trimLastCacheBreakpoint bo
 		transformers = append([]requestTransformer{newOpenAICacheManager(cacheBreakpointIndices, p.CacheConfig, p.CacheKey, allowCaching)}, transformers...)
 	}
 
-	mitmClient := newMitmHTTPClient(collectors, transformers)
+	mitmClient := newMitmHTTPClient(collectors, transformers, p.socks5Transport)
 	openAiOptions = append(openAiOptions, openai.WithHTTPClient(mitmClient))
 
 	// Create backup of env vars and unset them

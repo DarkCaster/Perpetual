@@ -93,9 +93,16 @@ func TestLLMConnectorsUseProfileSOCKS5Proxy(t *testing.T) {
 		{name: "rejected proxy does not fall back", operation: "ANNOTATE", auth: proxyAuth, reject: true},
 	}
 
-	for _, provider := range []string{"OPENAI", "GENERIC"} {
+	for _, provider := range []string{"OPENAI", "GENERIC", "ANTHROPIC"} {
+		isAnthropic := provider == "ANTHROPIC"
 		for _, tt := range tests {
+			if isAnthropic && tt.operation == "EMBED" {
+				continue
+			}
 			t.Run(provider+"/"+tt.name, func(t *testing.T) {
+				// Anthropic always streams responses through the connector.
+				stream := tt.stream || isAnthropic
+
 				// The proxy serves the response itself. Any request to this
 				// server indicates that the connector bypassed the proxy.
 				var directRequests atomic.Int32
@@ -106,7 +113,7 @@ func TestLLMConnectorsUseProfileSOCKS5Proxy(t *testing.T) {
 				t.Cleanup(origin.Close)
 
 				addr, done := startLLMSOCKS5TestProxy(
-					t, strings.TrimPrefix(origin.URL, "http://"), tt.auth, tt.operation == "EMBED", tt.stream, tt.reject,
+					t, provider, strings.TrimPrefix(origin.URL, "http://"), tt.auth, tt.operation == "EMBED", stream, tt.reject,
 				)
 
 				prefix := provider + "98237"
@@ -114,9 +121,13 @@ func TestLLMConnectorsUseProfileSOCKS5Proxy(t *testing.T) {
 				t.Setenv(prefix+"_AUTH", "origin-test-token")
 				t.Setenv(prefix+"_BASE_URL", origin.URL+"/v1")
 				t.Setenv(prefix+"_MODEL_OP_"+tt.operation, "test-model")
-				t.Setenv(prefix+"_ENABLE_STREAMING", "0")
-				if tt.stream {
-					t.Setenv(prefix+"_ENABLE_STREAMING", "1")
+				switch {
+				case isAnthropic:
+					t.Setenv(prefix+"_MAX_TOKENS_OP_"+tt.operation, "64")
+				case stream:
+					t.Setenv(prefix+"_ENABLE_STREAMING_OP_"+tt.operation, "1")
+				default:
+					t.Setenv(prefix+"_ENABLE_STREAMING_OP_"+tt.operation, "0")
 				}
 				// Neither an unnumbered profile nor an operation-specific
 				// setting should override this profile's proxy configuration.
@@ -127,7 +138,10 @@ func TestLLMConnectorsUseProfileSOCKS5Proxy(t *testing.T) {
 				t.Setenv(prefix+"_SOCKS5_ADDR", addr)
 				t.Setenv(prefix+"_SOCKS5_AUTH", tt.auth)
 
-				connector, err := NewLLMConnector(tt.operation, "system prompt", "ack", nil, func(...any) {})
+				var rawLog strings.Builder
+				connector, err := NewLLMConnector(tt.operation, "system prompt", "ack", nil, func(v ...any) {
+					_, _ = fmt.Fprint(&rawLog, v...)
+				})
 				require.NoError(t, err)
 
 				debug := connector.GetDebugString()
@@ -148,16 +162,22 @@ func TestLLMConnectorsUseProfileSOCKS5Proxy(t *testing.T) {
 						require.Error(t, err)
 						require.Equal(t, QueryFailed, status)
 						require.Empty(t, content)
+						require.NotContains(t, err.Error(), "proxy-user")
 						require.NotContains(t, err.Error(), "p:a/ss%word")
 					} else {
 						require.NoError(t, err)
 						require.Equal(t, QueryOk, status)
 						require.Equal(t, "proxied response", content)
+						if isAnthropic {
+							require.Contains(t, rawLog.String(), "proxied response", "streaming callback did not log the response")
+						}
 					}
 				}
 
 				require.NoError(t, <-done, "mock SOCKS5 proxy failed")
 				require.Zero(t, directRequests.Load())
+				require.NotContains(t, rawLog.String(), "proxy-user")
+				require.NotContains(t, rawLog.String(), "p:a/ss%word")
 			})
 		}
 	}
@@ -167,13 +187,16 @@ func TestLLMConnectorsRejectInvalidSOCKS5Config(t *testing.T) {
 	const operation = "ANNOTATE"
 	const secret = "socks5-test-secret"
 
-	for _, provider := range []string{"OPENAI", "GENERIC"} {
+	for _, provider := range []string{"OPENAI", "GENERIC", "ANTHROPIC"} {
 		t.Run(provider, func(t *testing.T) {
 			prefix := provider + "98238"
 			t.Setenv("LLM_PROVIDER_OP_"+operation, prefix)
 			t.Setenv(prefix+"_AUTH", "origin-test-token")
 			t.Setenv(prefix+"_MODEL_OP_"+operation, "test-model")
 			t.Setenv(prefix+"_BASE_URL", "https://example.invalid/v1")
+			if provider == "ANTHROPIC" {
+				t.Setenv(prefix+"_MAX_TOKENS_OP_"+operation, "64")
+			}
 			t.Setenv(prefix+"_SOCKS5_ADDR", "")
 			t.Setenv(prefix+"_SOCKS5_AUTH", "proxy-user:"+secret)
 
@@ -185,7 +208,7 @@ func TestLLMConnectorsRejectInvalidSOCKS5Config(t *testing.T) {
 	}
 }
 
-func startLLMSOCKS5TestProxy(t *testing.T, target, auth string, embedding, stream, reject bool) (string, <-chan error) {
+func startLLMSOCKS5TestProxy(t *testing.T, provider, target, auth string, embedding, stream, reject bool) (string, <-chan error) {
 	t.Helper()
 
 	const timeout = 5 * time.Second
@@ -207,13 +230,13 @@ func startLLMSOCKS5TestProxy(t *testing.T, target, auth string, embedding, strea
 			done <- err
 			return
 		}
-		done <- serveLLMSOCKS5TestRequest(conn, target, auth, embedding, stream, reject)
+		done <- serveLLMSOCKS5TestRequest(conn, provider, target, auth, embedding, stream, reject)
 	}()
 
 	return listener.Addr().String(), done
 }
 
-func serveLLMSOCKS5TestRequest(conn net.Conn, target, auth string, embedding, stream, reject bool) error {
+func serveLLMSOCKS5TestRequest(conn net.Conn, provider, target, auth string, embedding, stream, reject bool) error {
 	reader := bufio.NewReader(conn)
 	var greeting [2]byte
 	if _, err := io.ReadFull(reader, greeting[:]); err != nil {
@@ -283,15 +306,26 @@ func serveLLMSOCKS5TestRequest(conn net.Conn, target, auth string, embedding, st
 	}
 	defer req.Body.Close()
 
+	isAnthropic := provider == "ANTHROPIC"
 	path := "/v1/chat/completions"
-	if embedding {
+	switch {
+	case isAnthropic:
+		path = "/v1/messages"
+	case embedding:
 		path = "/v1/embeddings"
 	}
 	if req.Method != http.MethodPost || req.Host != target || req.URL.Path != path {
 		return fmt.Errorf("unexpected tunneled HTTP request method, host, or path")
 	}
-	if req.Header.Get("Authorization") != "Bearer origin-test-token" || len(req.Header.Values("Proxy-Authorization")) != 0 {
-		return fmt.Errorf("origin authorization changed or proxy authorization leaked into HTTP headers")
+	if len(req.Header.Values("Proxy-Authorization")) != 0 {
+		return fmt.Errorf("proxy authorization leaked into HTTP headers")
+	}
+	if isAnthropic {
+		if req.Header.Get("X-API-Key") != "origin-test-token" || len(req.Header.Values("Authorization")) != 0 {
+			return fmt.Errorf("unexpected authorization headers in tunneled Anthropic request")
+		}
+	} else if req.Header.Get("Authorization") != "Bearer origin-test-token" {
+		return fmt.Errorf("origin authorization changed")
 	}
 
 	var payload struct {
@@ -312,6 +346,27 @@ func serveLLMSOCKS5TestRequest(conn net.Conn, target, auth string, embedding, st
 	contentType := "application/json"
 	var body string
 	switch {
+	case isAnthropic:
+		contentType = "text/event-stream"
+		body = `event: message_start
+data: {"type":"message_start","message":{"id":"msg-test","type":"message","role":"assistant","model":"test-model","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":3,"output_tokens":0}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"proxied response"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":2}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`
 	case embedding:
 		body = `{"object":"list","model":"test-model","data":[{"object":"embedding","index":0,"embedding":[0.25,0.5]}],"usage":{"prompt_tokens":2,"total_tokens":2}}`
 	case stream:

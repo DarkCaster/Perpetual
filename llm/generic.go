@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -70,6 +71,7 @@ type GenericLLMConnector struct {
 	CacheConfig           string
 	CacheKey              string
 	MinCacheReps          int
+	socks5Transport       http.RoundTripper
 }
 
 func NewGenericLLMConnectorFromEnv(
@@ -446,6 +448,11 @@ func NewGenericLLMConnectorFromEnv(
 		}
 	}
 
+	socks5Transport, err := newSOCKS5TransportFromEnv(prefix, &debug)
+	if err != nil {
+		return nil, err
+	}
+
 	return &GenericLLMConnector{
 		Subprofile:            subprofile,
 		BaseURL:               baseURL,
@@ -486,6 +493,7 @@ func NewGenericLLMConnectorFromEnv(
 		CacheConfig:           cacheConfig,
 		CacheKey:              cacheKey,
 		MinCacheReps:          minCacheReps,
+		socks5Transport:       socks5Transport,
 	}, nil
 }
 
@@ -526,7 +534,7 @@ func (p *GenericLLMConnector) CreateEmbeddings(mode EmbedMode, tag, content stri
 	}
 
 	statusCodeCollector := newStatusCodeCollector()
-	mitmClient := newMitmHTTPClient([]responseCollector{statusCodeCollector}, transformers)
+	mitmClient := newMitmHTTPClient([]responseCollector{statusCodeCollector}, transformers, p.socks5Transport)
 	providerOptions = append(providerOptions, openai.WithHTTPClient(mitmClient))
 	if p.EmbedDimensions > 0 {
 		providerOptions = append(providerOptions, openai.WithEmbeddingDimensions(p.EmbedDimensions))
@@ -582,10 +590,12 @@ func (p *GenericLLMConnector) CreateEmbeddings(mode EmbedMode, tag, content stri
 		chunks,
 	)
 
-	if len(embeddings) > 0 {
-		p.RawMessageLogger("\nVectors dimension count: %d", len(embeddings[0]))
+	if p.RawMessageLogger != nil {
+		if len(embeddings) > 0 {
+			p.RawMessageLogger("\nVectors dimension count: %d", len(embeddings[0]))
+		}
+		p.RawMessageLogger("\n\n\n")
 	}
-	p.RawMessageLogger("\n\n\n")
 
 	// Process status codes
 	switch statusCodeCollector.StatusCode {
@@ -721,7 +731,7 @@ func (p *GenericLLMConnector) Query(allowCaching bool, trimLastCacheBreakpoint b
 	}
 
 	statusCodeCollector := newStatusCodeCollector()
-	mitmClient := newMitmHTTPClient([]responseCollector{statusCodeCollector}, transformers)
+	mitmClient := newMitmHTTPClient([]responseCollector{statusCodeCollector}, transformers, p.socks5Transport)
 	providerOptions = append(providerOptions, openai.WithHTTPClient(mitmClient))
 
 	// Create backup of env vars and unset them
