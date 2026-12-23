@@ -35,6 +35,7 @@ type OpenAILLMConnector struct {
 	FieldsToInject               map[string]any
 	ServiceTierFallback          string
 	ServiceTierFallbackActivated bool
+	ServiceTierFallbackRetries   int
 	IncrModeTries                int
 	MaxTokensSegments            int
 	MaxRequestSize               int
@@ -53,6 +54,7 @@ type OpenAILLMConnector struct {
 	CacheConfig                  string
 	CacheKey                     string
 	MinCacheReps                 int
+	serviceTierRetryCount        int
 	socks5Transport              http.RoundTripper
 }
 
@@ -288,6 +290,15 @@ func NewOpenAILLMConnectorFromEnv(
 		debug.Add("service tier fallback", fallbackTier)
 	}
 
+	// This setting applies to the entire profile, without per-operation overrides.
+	serviceTierFallbackRetries, err := utils.GetEnvInt(fmt.Sprintf("%s_SERVICE_TIER_FALLBACK_RETRIES", prefix))
+	if err != nil || serviceTierFallbackRetries < 0 {
+		serviceTierFallbackRetries = 0
+	}
+	if serviceTierFallbackRetries > 0 {
+		debug.Add("service tier fallback retries", serviceTierFallbackRetries)
+	}
+
 	socks5Transport, err := newSOCKS5TransportFromEnv(prefix, &debug)
 	if err != nil {
 		return nil, err
@@ -305,6 +316,7 @@ func NewOpenAILLMConnectorFromEnv(
 		FieldsToInject:               fieldsToInject,
 		ServiceTierFallback:          serviceTierFallback,
 		ServiceTierFallbackActivated: false,
+		ServiceTierFallbackRetries:   serviceTierFallbackRetries,
 		IncrModeTries:                incrModeTries,
 		MaxTokensSegments:            maxTokensSegments,
 		MaxRequestSize:               maxRequestSize,
@@ -331,7 +343,16 @@ func (p *OpenAILLMConnector) tryActivateServiceTierFallback(reason string) error
 	if p.ServiceTierFallback == "" || p.ServiceTierFallbackActivated {
 		return nil
 	}
+
+	if p.serviceTierRetryCount < p.ServiceTierFallbackRetries {
+		p.serviceTierRetryCount++
+		return nil
+	}
+
 	p.ServiceTierFallbackActivated = true
+	if p.FieldsToInject == nil {
+		p.FieldsToInject = make(map[string]any)
+	}
 	p.FieldsToInject["service_tier"] = p.ServiceTierFallback
 	if p.RawMessageLogger != nil {
 		p.RawMessageLogger("OpenAI: activating service tier fallback to %s (%s)\n\n\n", p.ServiceTierFallback, reason)
@@ -483,6 +504,7 @@ func (p *OpenAILLMConnector) CreateEmbeddings(mode EmbedMode, tag, content strin
 		}
 	}
 
+	p.serviceTierRetryCount = 0
 	return embeddings, QueryOk, nil
 }
 
@@ -772,6 +794,7 @@ func (p *OpenAILLMConnector) Query(allowCaching bool, trimLastCacheBreakpoint bo
 	}
 
 	if choice.StopReason == "length" {
+		p.serviceTierRetryCount = 0
 		return choice.Content, QueryMaxTokens, nil
 	}
 
@@ -782,6 +805,7 @@ func (p *OpenAILLMConnector) Query(allowCaching bool, trimLastCacheBreakpoint bo
 		return "", QueryFailed, fmt.Errorf("invalid finish_reason received in response from OpenAI: %s", choice.StopReason)
 	}
 
+	p.serviceTierRetryCount = 0
 	return choice.Content, QueryOk, nil
 }
 

@@ -69,6 +69,9 @@ OPENAI_BASE_URL="https://api.openai.com/v1"
 # HTTP status 429, 500, 501, 502, 503, 520 or invalid finish_reason.
 # OPENAI_SERVICE_TIER_FALLBACK="default"
 
+# Additional retries on the selected service tier before activating the configured fallback.
+# OPENAI_SERVICE_TIER_FALLBACK_RETRIES="0"
+
 # Model selection for different operations and stages
 OPENAI_MODEL_OP_ANNOTATE="gpt-5.4-mini"
 OPENAI_MODEL_OP_EMBED="text-embedding-3-small" # remove this line to disable embedding and local similarity search
