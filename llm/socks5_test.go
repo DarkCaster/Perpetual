@@ -1,0 +1,328 @@
+package llm
+
+import (
+	"bufio"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestNewSOCKS5TransportFromEnv(t *testing.T) {
+	const addr = "proxy.example:1080"
+	const secret = "socks5-test-secret"
+
+	tests := []struct {
+		name    string
+		prefix  string
+		addr    string
+		auth    string
+		wantErr string
+	}{
+		{name: "fully disabled", prefix: "OPENAI"},
+		{name: "addr disabled auth present", prefix: "OPENAI98237", auth: "proxy-user:" + secret},
+		{name: "unnumbered profile without auth", prefix: "OPENAI", addr: addr},
+		{name: "numbered profile with auth", prefix: "GENERIC98237", addr: addr, auth: "proxy-user:" + secret},
+		{name: "invalid port", prefix: "GENERIC", addr: "proxy.example:65536", wantErr: "invalid SOCKS5 proxy port"},
+		{name: "invalid credentials", prefix: "GENERIC98237", addr: addr, auth: secret, wantErr: "expected login:password"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			addrVar := tt.prefix + "_SOCKS5_ADDR"
+			authVar := tt.prefix + "_SOCKS5_AUTH"
+
+			if tt.addr != "" {
+				t.Setenv(addrVar, tt.addr)
+			}
+			if tt.auth != "" {
+				t.Setenv(authVar, tt.auth)
+			}
+
+			var debug llmDebug
+			transport, err := newSOCKS5TransportFromEnv(tt.prefix, &debug)
+
+			switch {
+			case tt.wantErr != "":
+				require.ErrorContains(t, err, tt.wantErr)
+				require.ErrorContains(t, err, addrVar)
+				require.ErrorContains(t, err, authVar)
+				require.NotContains(t, err.Error(), secret)
+				require.Nil(t, transport)
+				require.Empty(t, debug.Format())
+			case tt.addr == "":
+				require.NoError(t, err)
+				require.Nil(t, transport)
+				require.Empty(t, debug.Format())
+			default:
+				require.NoError(t, err)
+				proxyTransport, ok := transport.(*http.Transport)
+				require.True(t, ok)
+				require.NotNil(t, proxyTransport)
+				t.Cleanup(proxyTransport.CloseIdleConnections)
+				require.Equal(t, "[proxy:socks5]", debug.Format())
+			}
+		})
+	}
+}
+
+func TestLLMConnectorsUseProfileSOCKS5Proxy(t *testing.T) {
+	const proxyAuth = "proxy-user:p:a/ss%word"
+
+	tests := []struct {
+		name      string
+		operation string
+		auth      string
+		stream    bool
+		reject    bool
+	}{
+		{name: "chat without auth", operation: "ANNOTATE"},
+		{name: "streaming chat with auth", operation: "ANNOTATE", auth: proxyAuth, stream: true},
+		{name: "embeddings without auth", operation: "EMBED"},
+		{name: "embeddings with auth", operation: "EMBED", auth: proxyAuth},
+		{name: "rejected proxy does not fall back", operation: "ANNOTATE", auth: proxyAuth, reject: true},
+	}
+
+	for _, provider := range []string{"OPENAI", "GENERIC"} {
+		for _, tt := range tests {
+			t.Run(provider+"/"+tt.name, func(t *testing.T) {
+				// The proxy serves the response itself. Any request to this
+				// server indicates that the connector bypassed the proxy.
+				var directRequests atomic.Int32
+				origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					directRequests.Add(1)
+					w.WriteHeader(http.StatusTeapot)
+				}))
+				t.Cleanup(origin.Close)
+
+				addr, done := startLLMSOCKS5TestProxy(
+					t, strings.TrimPrefix(origin.URL, "http://"), tt.auth, tt.operation == "EMBED", tt.stream, tt.reject,
+				)
+
+				prefix := provider + "98237"
+				t.Setenv("LLM_PROVIDER_OP_"+tt.operation, prefix)
+				t.Setenv(prefix+"_AUTH", "origin-test-token")
+				t.Setenv(prefix+"_BASE_URL", origin.URL+"/v1")
+				t.Setenv(prefix+"_MODEL_OP_"+tt.operation, "test-model")
+				t.Setenv(prefix+"_ENABLE_STREAMING", "0")
+				if tt.stream {
+					t.Setenv(prefix+"_ENABLE_STREAMING", "1")
+				}
+				// Neither an unnumbered profile nor an operation-specific
+				// setting should override this profile's proxy configuration.
+				t.Setenv(provider+"_SOCKS5_ADDR", "invalid unnumbered address")
+				t.Setenv(provider+"_SOCKS5_AUTH", "invalid unnumbered credentials")
+				t.Setenv(prefix+"_SOCKS5_ADDR_OP_"+tt.operation, "invalid operation address")
+				t.Setenv(prefix+"_SOCKS5_AUTH_OP_"+tt.operation, "invalid operation credentials")
+				t.Setenv(prefix+"_SOCKS5_ADDR", addr)
+				t.Setenv(prefix+"_SOCKS5_AUTH", tt.auth)
+
+				connector, err := NewLLMConnector(tt.operation, "system prompt", "ack", nil, func(...any) {})
+				require.NoError(t, err)
+
+				debug := connector.GetDebugString()
+				require.Contains(t, debug, "[proxy:socks5]")
+				require.NotContains(t, debug, addr)
+				require.NotContains(t, debug, "proxy-user")
+				require.NotContains(t, debug, "p:a/ss%word")
+
+				if tt.operation == "EMBED" {
+					vectors, status, err := connector.CreateEmbeddings(DocEmbed, "test.txt", "embed this")
+					require.NoError(t, err)
+					require.Equal(t, QueryOk, status)
+					require.Equal(t, [][]float32{{0.25, 0.5}}, vectors)
+				} else {
+					prompt := AddPlainTextFragment(NewMessage(UserRequest), "hello")
+					content, status, err := connector.Query(false, false, prompt)
+					if tt.reject {
+						require.Error(t, err)
+						require.Equal(t, QueryFailed, status)
+						require.Empty(t, content)
+						require.NotContains(t, err.Error(), "p:a/ss%word")
+					} else {
+						require.NoError(t, err)
+						require.Equal(t, QueryOk, status)
+						require.Equal(t, "proxied response", content)
+					}
+				}
+
+				require.NoError(t, <-done, "mock SOCKS5 proxy failed")
+				require.Zero(t, directRequests.Load())
+			})
+		}
+	}
+}
+
+func TestLLMConnectorsRejectInvalidSOCKS5Config(t *testing.T) {
+	const operation = "ANNOTATE"
+	const secret = "socks5-test-secret"
+
+	for _, provider := range []string{"OPENAI", "GENERIC"} {
+		t.Run(provider, func(t *testing.T) {
+			prefix := provider + "98238"
+			t.Setenv("LLM_PROVIDER_OP_"+operation, prefix)
+			t.Setenv(prefix+"_AUTH", "origin-test-token")
+			t.Setenv(prefix+"_MODEL_OP_"+operation, "test-model")
+			t.Setenv(prefix+"_BASE_URL", "https://example.invalid/v1")
+			t.Setenv(prefix+"_SOCKS5_ADDR", "")
+			t.Setenv(prefix+"_SOCKS5_AUTH", "proxy-user:"+secret)
+
+			_, err := NewLLMConnector(operation, "system prompt", "ack", nil, nil)
+			require.ErrorContains(t, err, prefix+"_SOCKS5_ADDR")
+			require.ErrorContains(t, err, "address is required")
+			require.NotContains(t, err.Error(), secret)
+		})
+	}
+}
+
+func startLLMSOCKS5TestProxy(t *testing.T, target, auth string, embedding, stream, reject bool) (string, <-chan error) {
+	t.Helper()
+
+	const timeout = 5 * time.Second
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	require.NoError(t, listener.SetDeadline(time.Now().Add(timeout)))
+
+	done := make(chan error, 1)
+	go func() {
+		conn, err := listener.AcceptTCP()
+		if err != nil {
+			done <- err
+			return
+		}
+		defer conn.Close()
+
+		if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+			done <- err
+			return
+		}
+		done <- serveLLMSOCKS5TestRequest(conn, target, auth, embedding, stream, reject)
+	}()
+
+	return listener.Addr().String(), done
+}
+
+func serveLLMSOCKS5TestRequest(conn net.Conn, target, auth string, embedding, stream, reject bool) error {
+	reader := bufio.NewReader(conn)
+	var greeting [2]byte
+	if _, err := io.ReadFull(reader, greeting[:]); err != nil {
+		return fmt.Errorf("read SOCKS5 greeting: %w", err)
+	}
+	if greeting[0] != 5 {
+		return fmt.Errorf("unexpected SOCKS version: %d", greeting[0])
+	}
+	methods := make([]byte, greeting[1])
+	if _, err := io.ReadFull(reader, methods); err != nil {
+		return fmt.Errorf("read SOCKS5 authentication methods: %w", err)
+	}
+
+	var method byte
+	if auth != "" {
+		method = 2
+	}
+	if !slices.Contains(methods, method) {
+		return fmt.Errorf("client did not offer SOCKS5 authentication method %d", method)
+	}
+	if reject {
+		_, err := conn.Write([]byte{5, 0xff})
+		return err
+	}
+	if _, err := conn.Write([]byte{5, method}); err != nil {
+		return err
+	}
+
+	if method == 2 {
+		login, password, _ := strings.Cut(auth, ":")
+		want := append([]byte{1, byte(len(login))}, login...)
+		want = append(want, byte(len(password)))
+		want = append(want, password...)
+		got := make([]byte, len(want))
+		if _, err := io.ReadFull(reader, got); err != nil {
+			return fmt.Errorf("read SOCKS5 credentials: %w", err)
+		}
+		if !slices.Equal(got, want) {
+			return fmt.Errorf("incorrect SOCKS5 credentials")
+		}
+		if _, err := conn.Write([]byte{1, 0}); err != nil {
+			return err
+		}
+	}
+
+	var header [4]byte
+	if _, err := io.ReadFull(reader, header[:]); err != nil {
+		return fmt.Errorf("read SOCKS5 CONNECT header: %w", err)
+	}
+	if header != [4]byte{5, 1, 0, 1} {
+		return fmt.Errorf("expected SOCKS5 CONNECT with an IPv4 address, got %v", header)
+	}
+	var destination [6]byte // IPv4 address followed by the port.
+	if _, err := io.ReadFull(reader, destination[:]); err != nil {
+		return fmt.Errorf("read SOCKS5 CONNECT destination: %w", err)
+	}
+	if got := fmt.Sprintf("%s:%d", net.IP(destination[:4]), binary.BigEndian.Uint16(destination[4:])); got != target {
+		return fmt.Errorf("SOCKS5 CONNECT destination = %s, want %s", got, target)
+	}
+	if _, err := conn.Write([]byte{5, 0, 0, 1, 127, 0, 0, 1, 0, 0}); err != nil {
+		return err
+	}
+
+	req, err := http.ReadRequest(reader)
+	if err != nil {
+		return fmt.Errorf("read tunneled HTTP request: %w", err)
+	}
+	defer req.Body.Close()
+
+	path := "/v1/chat/completions"
+	if embedding {
+		path = "/v1/embeddings"
+	}
+	if req.Method != http.MethodPost || req.Host != target || req.URL.Path != path {
+		return fmt.Errorf("unexpected tunneled HTTP request method, host, or path")
+	}
+	if req.Header.Get("Authorization") != "Bearer origin-test-token" || len(req.Header.Values("Proxy-Authorization")) != 0 {
+		return fmt.Errorf("origin authorization changed or proxy authorization leaked into HTTP headers")
+	}
+
+	var payload struct {
+		Model  string   `json:"model"`
+		Stream bool     `json:"stream"`
+		Input  []string `json:"input"`
+	}
+	if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+		return fmt.Errorf("decode tunneled request: %w", err)
+	}
+	if payload.Model != "test-model" || payload.Stream != stream {
+		return fmt.Errorf("unexpected model or streaming setting in tunneled request")
+	}
+	if embedding && !slices.Equal(payload.Input, []string{"embed this"}) {
+		return fmt.Errorf("unexpected input in tunneled embedding request")
+	}
+
+	contentType := "application/json"
+	var body string
+	switch {
+	case embedding:
+		body = `{"object":"list","model":"test-model","data":[{"object":"embedding","index":0,"embedding":[0.25,0.5]}],"usage":{"prompt_tokens":2,"total_tokens":2}}`
+	case stream:
+		contentType = "text/event-stream"
+		body = "data: " + `{"id":"chat-test","object":"chat.completion.chunk","model":"test-model","choices":[{"index":0,"delta":{"role":"assistant","content":"proxied response"},"finish_reason":null}]}` + "\n\n" +
+			"data: " + `{"id":"chat-test","object":"chat.completion.chunk","model":"test-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n" +
+			"data: [DONE]\n\n"
+	default:
+		body = `{"id":"chat-test","object":"chat.completion","model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":"proxied response"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`
+	}
+
+	_, err = fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", contentType, len(body), body)
+	return err
+}
