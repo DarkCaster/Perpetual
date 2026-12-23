@@ -21,10 +21,6 @@ Starting from **v3.0.0**, the following versioning policy is implemented:
 
 # Roadmap
 
-General improvements:
-
-- Add support for retrying the selected OpenAI service tier several times before switching to the fallback tier.
-
 Improve local trimmed-down fork of langchaingo library:
 
 - Implement missing features currently handled by `llm/mitmHTTPClient.go` - natively, inside the library;
@@ -71,6 +67,7 @@ Improve local trimmed-down fork of langchaingo library:
 - Improved default configuration for dotnet platform: added support for SQL scripts (`*.sql`) used for SQL database definitions and migrations.
 - Changed langchaingo library dependency: bundled local trimmed-down version of the library for future improvements, because upstream library development seems to be stopped.
 - Added support for sending requests via Socks5 proxy with optional auth, per profile.
+- Added support for retrying the selected OpenAI service tier several times before switching to the fallback tier.
 - Added `SKILL.md` file for use with the external agents.
 - Release archives now include launcher scripts (`Perpetual.sh` for Linux and `Perpetual.bat` for Windows) that detect the current OS and CPU architecture and run the matching binary located next to the script, so binaries for different architectures can be shipped side by side.
 
