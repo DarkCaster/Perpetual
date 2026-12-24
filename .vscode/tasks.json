@@ -14,30 +14,45 @@
 			],
 			"group": "build"
 		},
-		{
-			"type": "go",
+				{
+			"type": "shell",
 			"label": "go: test",
-			"command": "test",
-			"args": [
-				"-count=1",
-				"./...",
-			],
+			"group": "build",
+			"command": "( go test -count=1 ./... ) 2>&1 | tee test.log",
 			"problemMatcher": [
 				"$go"
 			],
-			"group": "build"
+			"detail": "Run go test, saving log to test.log"
 		},
 		{
-			"type": "go",
-			"label": "go: clean -testcache",
-			"command": "clean",
-			"args": [
-				"-testcache"
-			],
+			"type": "shell",
+			"label": "go: test (250 times, race)",
+			"group": "build",
+			"command": "( go test -count=250 -race ./... ) 2>&1 | tee test-250-times-with-race.log",
 			"problemMatcher": [
 				"$go"
 			],
-			"group": "build"
+			"detail": "Run go test, saving log to test-250-times-with-race.log"
+		},
+		{
+			"type": "shell",
+			"label": "go: test (250 times, shuffle)",
+			"group": "build",
+			"command": "( go test -count=250 -shuffle=on ./... ) 2>&1 | tee test-250-times-with-shuffle.log",
+			"problemMatcher": [
+				"$go"
+			],
+			"detail": "Run go test, saving log to test-250-times-with-shuffle.log"
+		},
+		{
+			"type": "shell",
+			"label": "go: clean -testcache",
+			"group": "build",
+			"command": "go clean -testcache",
+			"problemMatcher": [
+				"$go"
+			],
+			"detail": "Clean go testcache"
 		}
 	]
 }
