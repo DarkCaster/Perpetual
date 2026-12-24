@@ -8,9 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DarkCaster/Perpetual/assert"
 	"github.com/DarkCaster/Perpetual/langchaingo/llms"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // TestOpenRouterStreamingPrefix tests that the client correctly handles OpenRouter's ":openrouter" prefix
@@ -56,7 +55,7 @@ func TestOpenRouterStreamingPrefix(t *testing.T) {
 		WithBaseURL(server.URL),
 		WithModel("test-model"),
 	)
-	require.NoError(t, err)
+	assert.NoErr(t, err)
 
 	ctx := context.Background()
 	var chunks []string
@@ -69,8 +68,8 @@ func TestOpenRouterStreamingPrefix(t *testing.T) {
 	)
 
 	// The fix ensures this doesn't fail despite the ":openrouter" prefix
-	require.NoError(t, err, "should handle OpenRouter prefix without error")
-	assert.NotEmpty(t, chunks, "should receive streamed chunks")
+	assert.NoErr(t, err, "should handle OpenRouter prefix without error")
+	assert.True(t, len(chunks) > 0, "should receive streamed chunks")
 
 	fullResponse := strings.Join(chunks, "")
 	assert.Equal(t, "Test response", fullResponse, "should receive complete response")
@@ -125,17 +124,17 @@ func TestOpenRouterRateLimitHandling(t *testing.T) {
 		WithBaseURL(server.URL),
 		WithModel("test-model"),
 	)
-	require.NoError(t, err)
+	assert.NoErr(t, err)
 
 	ctx := context.Background()
 
 	// First call should fail with rate limit
 	_, err = llm.Call(ctx, "Test message")
-	assert.Error(t, err, "should return rate limit error")
-	assert.Contains(t, err.Error(), "429", "error should indicate rate limit")
+	assert.True(t, err != nil, "should return rate limit error")
+	assert.True(t, strings.Contains(err.Error(), "429"), "error should indicate rate limit")
 
 	// Second call should succeed (simulating retry after rate limit)
 	response, err := llm.Call(ctx, "Test message")
-	require.NoError(t, err, "should succeed after rate limit clears")
+	assert.NoErr(t, err, "should succeed after rate limit clears")
 	assert.Equal(t, "Success after retry", response)
 }

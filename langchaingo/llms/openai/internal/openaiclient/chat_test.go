@@ -8,8 +8,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
+	"github.com/DarkCaster/Perpetual/assert"
 )
 
 func TestParseStreamingChatResponse_FinishReason(t *testing.T) {
@@ -29,8 +28,8 @@ func TestParseStreamingChatResponse_FinishReason(t *testing.T) {
 
 	resp, err := parseStreamingChatResponse(ctx, r, req)
 
-	require.NoError(t, err)
-	assert.NotNil(t, resp)
+	assert.NoErr(t, err)
+	assert.True(t, resp != nil)
 	assert.Equal(t, FinishReason("stop"), resp.Choices[0].FinishReason)
 }
 
@@ -51,8 +50,8 @@ func TestParseStreamingChatResponse_ReasoningContent(t *testing.T) {
 
 	resp, err := parseStreamingChatResponse(ctx, r, req)
 
-	require.NoError(t, err)
-	assert.NotNil(t, resp)
+	assert.NoErr(t, err)
+	assert.True(t, resp != nil)
 	assert.Equal(t, "final answer", resp.Choices[0].Message.Content)
 	assert.Equal(t, "step-by-step reasoning", resp.Choices[0].Message.ReasoningContent)
 	assert.Equal(t, FinishReason("stop"), resp.Choices[0].FinishReason)
@@ -79,8 +78,8 @@ data: {"id":"fa7e4fc5-a05d-4e7b-9a66-a2dd89e91a4e","object":"chat.completion.chu
 
 	resp, err := parseStreamingChatResponse(ctx, r, req)
 
-	require.NoError(t, err)
-	assert.NotNil(t, resp)
+	assert.NoErr(t, err)
+	assert.True(t, resp != nil)
 	assert.Equal(t, "", resp.Choices[0].Message.Content)
 	assert.Equal(t, "Okay", resp.Choices[0].Message.ReasoningContent)
 	assert.Equal(t, FinishReason(""), resp.Choices[0].FinishReason)
@@ -97,13 +96,13 @@ func TestChatMessage_MarshalUnmarshal(t *testing.T) {
 		},
 	}
 	text, err := json.Marshal(msg)
-	require.NoError(t, err)
-	require.Equal(t, `{"role":"assistant","content":"hello","function_call":{"name":"test","arguments":"func"}}`, string(text)) // nolint: lll
+	assert.NoErr(t, err)
+	assert.Equal(t, `{"role":"assistant","content":"hello","function_call":{"name":"test","arguments":"func"}}`, string(text)) // nolint: lll
 
 	var msg2 ChatMessage
 	err = json.Unmarshal(text, &msg2)
-	require.NoError(t, err)
-	require.Equal(t, msg, msg2)
+	assert.NoErr(t, err)
+	assert.Equal(t, msg, msg2)
 }
 
 func TestChatMessage_MarshalUnmarshal_WithReasoning(t *testing.T) {
@@ -114,11 +113,11 @@ func TestChatMessage_MarshalUnmarshal_WithReasoning(t *testing.T) {
 		ReasoningContent: "step-by-step reasoning",
 	}
 	text, err := json.Marshal(msg)
-	require.NoError(t, err)
-	require.Equal(t, `{"role":"assistant","content":"final answer","reasoning_content":"step-by-step reasoning"}`, string(text))
+	assert.NoErr(t, err)
+	assert.Equal(t, `{"role":"assistant","content":"final answer","reasoning_content":"step-by-step reasoning"}`, string(text))
 
 	var msg2 ChatMessage
 	err = json.Unmarshal(text, &msg2)
-	require.NoError(t, err)
-	require.Equal(t, msg, msg2)
+	assert.NoErr(t, err)
+	assert.Equal(t, msg, msg2)
 }

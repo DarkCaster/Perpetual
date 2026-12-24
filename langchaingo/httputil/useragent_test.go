@@ -1,29 +1,31 @@
 package httputil
 
 import (
+	"regexp"
 	"runtime"
+	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/DarkCaster/Perpetual/assert"
 )
 
 func TestUserAgent(t *testing.T) {
 	ua := UserAgent()
 
 	// Check that User-Agent is not empty
-	assert.NotEmpty(t, ua)
+	assert.True(t, ua != "")
 
 	// Check that it contains expected components
-	assert.Contains(t, ua, "langchaingo/")
-	assert.Contains(t, ua, "Go/"+runtime.Version())
-	assert.Contains(t, ua, runtime.GOOS)
-	assert.Contains(t, ua, runtime.GOARCH)
+	assert.True(t, strings.Contains(ua, "langchaingo/"))
+	assert.True(t, strings.Contains(ua, "Go/"+runtime.Version()))
+	assert.True(t, strings.Contains(ua, runtime.GOOS))
+	assert.True(t, strings.Contains(ua, runtime.GOARCH))
 
 	// Verify format includes parentheses for OS/arch
-	assert.Contains(t, ua, "("+runtime.GOOS+" "+runtime.GOARCH+")")
+	assert.True(t, strings.Contains(ua, "("+runtime.GOOS+" "+runtime.GOARCH+")"))
 
 	// Verify it doesn't have extra spaces
-	assert.NotContains(t, ua, "  ")
+	assert.False(t, strings.Contains(ua, "  "))
 
 	// Check that subsequent calls return the same value (cached)
 	ua2 := UserAgent()
@@ -34,14 +36,18 @@ func TestUserAgentFormat(t *testing.T) {
 	ua := UserAgent()
 
 	// Check that User-Agent contains expected format
-	assert.Contains(t, ua, "langchaingo/")
-	assert.Contains(t, ua, "Go/")
+	assert.True(t, strings.Contains(ua, "langchaingo/"))
+	assert.True(t, strings.Contains(ua, "Go/"))
+
+	rxMatch := func(rx, target string) bool {
+		testRx := regexp.MustCompile(rx)
+		return testRx.Match(([]byte)(target))
+	}
 
 	// Check Go version format
-	assert.Regexp(t, `Go/go\d+\.\d+(\.\d+)?`, ua, "Should contain valid Go version")
-
+	assert.True(t, rxMatch(`Go/go\d+\.\d+(\.\d+)?`, ua), "Should contain valid Go version")
 	// Check OS/arch format - should end with "(OS ARCH)"
-	assert.Regexp(t, `\([a-z0-9]+ [a-z0-9_]+\)$`, ua, "Should end with '(OS ARCH)' format")
+	assert.True(t, rxMatch(`\([a-z0-9]+ [a-z0-9_]+\)$`, ua), "Should end with '(OS ARCH)' format")
 }
 
 func TestUserAgentComponents(t *testing.T) {
@@ -74,7 +80,7 @@ func TestUserAgentComponents(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, substr := range tt.contains {
-				assert.Contains(t, ua, substr)
+				assert.True(t, strings.Contains(ua, substr))
 			}
 		})
 	}

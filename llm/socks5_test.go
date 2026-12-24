@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
+	"github.com/DarkCaster/Perpetual/assert"
 )
 
 func TestNewSOCKS5TransportFromEnv(t *testing.T) {
@@ -54,23 +54,23 @@ func TestNewSOCKS5TransportFromEnv(t *testing.T) {
 
 			switch {
 			case tt.wantErr != "":
-				require.ErrorContains(t, err, tt.wantErr)
-				require.ErrorContains(t, err, addrVar)
-				require.ErrorContains(t, err, authVar)
-				require.NotContains(t, err.Error(), secret)
-				require.Nil(t, transport)
-				require.Empty(t, debug.Format())
+				assert.True(t, strings.Contains(err.Error(), tt.wantErr))
+				assert.True(t, strings.Contains(err.Error(), addrVar))
+				assert.True(t, strings.Contains(err.Error(), authVar))
+				assert.False(t, strings.Contains(err.Error(), secret))
+				assert.True(t, transport == nil)
+				assert.True(t, len(debug.Format()) == 0)
 			case tt.addr == "":
-				require.NoError(t, err)
-				require.Nil(t, transport)
-				require.Empty(t, debug.Format())
+				assert.NoErr(t, err)
+				assert.True(t, transport == nil)
+				assert.True(t, len(debug.Format()) == 0)
 			default:
-				require.NoError(t, err)
+				assert.NoErr(t, err)
 				proxyTransport, ok := transport.(*http.Transport)
-				require.True(t, ok)
-				require.NotNil(t, proxyTransport)
+				assert.True(t, ok)
+				assert.True(t, proxyTransport != nil)
 				t.Cleanup(proxyTransport.CloseIdleConnections)
-				require.Equal(t, "[proxy:socks5]", debug.Format())
+				assert.Equal(t, "[proxy:socks5]", debug.Format())
 			}
 		})
 	}
@@ -142,42 +142,42 @@ func TestLLMConnectorsUseProfileSOCKS5Proxy(t *testing.T) {
 				connector, err := NewLLMConnector(tt.operation, "system prompt", "ack", nil, func(v ...any) {
 					_, _ = fmt.Fprint(&rawLog, v...)
 				})
-				require.NoError(t, err)
+				assert.NoErr(t, err)
 
 				debug := connector.GetDebugString()
-				require.Contains(t, debug, "[proxy:socks5]")
-				require.NotContains(t, debug, addr)
-				require.NotContains(t, debug, "proxy-user")
-				require.NotContains(t, debug, "p:a/ss%word")
+				assert.True(t, strings.Contains(debug, "[proxy:socks5]"))
+				assert.False(t, strings.Contains(debug, addr))
+				assert.False(t, strings.Contains(debug, "proxy-user"))
+				assert.False(t, strings.Contains(debug, "p:a/ss%word"))
 
 				if tt.operation == "EMBED" {
 					vectors, status, err := connector.CreateEmbeddings(DocEmbed, "test.txt", "embed this")
-					require.NoError(t, err)
-					require.Equal(t, QueryOk, status)
-					require.Equal(t, [][]float32{{0.25, 0.5}}, vectors)
+					assert.NoErr(t, err)
+					assert.Equal(t, QueryOk, status)
+					assert.Equal(t, [][]float32{{0.25, 0.5}}, vectors)
 				} else {
 					prompt := AddPlainTextFragment(NewMessage(UserRequest), "hello")
 					content, status, err := connector.Query(false, false, prompt)
 					if tt.reject {
-						require.Error(t, err)
-						require.Equal(t, QueryFailed, status)
-						require.Empty(t, content)
-						require.NotContains(t, err.Error(), "proxy-user")
-						require.NotContains(t, err.Error(), "p:a/ss%word")
+						assert.True(t, err != nil)
+						assert.Equal(t, QueryFailed, status)
+						assert.True(t, content == "")
+						assert.False(t, strings.Contains(err.Error(), "proxy-user"))
+						assert.False(t, strings.Contains(err.Error(), "p:a/ss%word"))
 					} else {
-						require.NoError(t, err)
-						require.Equal(t, QueryOk, status)
-						require.Equal(t, "proxied response", content)
+						assert.NoErr(t, err)
+						assert.Equal(t, QueryOk, status)
+						assert.Equal(t, "proxied response", content)
 						if isAnthropic {
-							require.Contains(t, rawLog.String(), "proxied response", "streaming callback did not log the response")
+							assert.True(t, strings.Contains(rawLog.String(), "proxied response"), "streaming callback did not log the response")
 						}
 					}
 				}
 
-				require.NoError(t, <-done, "mock SOCKS5 proxy failed")
-				require.Zero(t, directRequests.Load())
-				require.NotContains(t, rawLog.String(), "proxy-user")
-				require.NotContains(t, rawLog.String(), "p:a/ss%word")
+				assert.NoErr(t, <-done, "mock SOCKS5 proxy failed")
+				assert.Equal(t, directRequests.Load(), 0)
+				assert.False(t, strings.Contains(rawLog.String(), "proxy-user"))
+				assert.False(t, strings.Contains(rawLog.String(), "p:a/ss%word"))
 			})
 		}
 	}
@@ -201,9 +201,9 @@ func TestLLMConnectorsRejectInvalidSOCKS5Config(t *testing.T) {
 			t.Setenv(prefix+"_SOCKS5_AUTH", "proxy-user:"+secret)
 
 			_, err := NewLLMConnector(operation, "system prompt", "ack", nil, nil)
-			require.ErrorContains(t, err, prefix+"_SOCKS5_ADDR")
-			require.ErrorContains(t, err, "address is required")
-			require.NotContains(t, err.Error(), secret)
+			assert.True(t, strings.Contains(err.Error(), prefix+"_SOCKS5_ADDR"))
+			assert.True(t, strings.Contains(err.Error(), "address is required"))
+			assert.False(t, strings.Contains(err.Error(), secret))
 		})
 	}
 }
@@ -213,9 +213,9 @@ func startLLMSOCKS5TestProxy(t *testing.T, provider, target, auth string, embedd
 
 	const timeout = 5 * time.Second
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	require.NoError(t, err)
+	assert.NoErr(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
-	require.NoError(t, listener.SetDeadline(time.Now().Add(timeout)))
+	assert.NoErr(t, listener.SetDeadline(time.Now().Add(timeout)))
 
 	done := make(chan error, 1)
 	go func() {

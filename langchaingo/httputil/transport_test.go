@@ -3,10 +3,10 @@ package httputil
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
+	"github.com/DarkCaster/Perpetual/assert"
 )
 
 // mockRoundTripper is a test helper that captures requests
@@ -62,15 +62,15 @@ func TestTransport_RoundTrip(t *testing.T) {
 			transport := &Transport{Transport: mock}
 
 			req, err := http.NewRequest(http.MethodGet, "https://example.com", nil)
-			require.NoError(t, err)
+			assert.NoErr(t, err)
 
 			if tt.existingUA != "" {
 				req.Header.Set("User-Agent", tt.existingUA)
 			}
 
 			resp, err := transport.RoundTrip(req)
-			require.NoError(t, err)
-			assert.NotNil(t, resp)
+			assert.NoErr(t, err)
+			assert.True(t, resp != nil)
 
 			// Check that the User-Agent was set correctly
 			assert.True(t, tt.expectedUAFunc(mock.lastRequest.Header.Get("User-Agent")))
@@ -79,7 +79,7 @@ func TestTransport_RoundTrip(t *testing.T) {
 			if tt.existingUA != "" {
 				assert.Equal(t, tt.existingUA, req.Header.Get("User-Agent"))
 			} else {
-				assert.Empty(t, req.Header.Get("User-Agent"))
+				assert.True(t, req.Header.Get("User-Agent") == "")
 			}
 		})
 	}
@@ -90,7 +90,7 @@ func TestTransport_NilTransport(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Verify User-Agent header is present
 		ua := r.Header.Get("User-Agent")
-		assert.Contains(t, ua, "langchaingo/")
+		assert.True(t, strings.Contains(ua, "langchaingo/"))
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -99,36 +99,36 @@ func TestTransport_NilTransport(t *testing.T) {
 	client := &http.Client{Transport: transport}
 
 	resp, err := client.Get(server.URL)
-	require.NoError(t, err)
+	assert.NoErr(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
 func TestDefaultTransport(t *testing.T) {
-	assert.NotNil(t, DefaultTransport)
+	assert.True(t, DefaultTransport != nil)
 
 	// Verify it's a Transport type
 	transport, ok := DefaultTransport.(*Transport)
 	assert.True(t, ok)
-	assert.NotNil(t, transport.Transport)
+	assert.True(t, transport.Transport != nil)
 	assert.Equal(t, http.DefaultTransport, transport.Transport)
 }
 
 func TestDefaultClient(t *testing.T) {
-	assert.NotNil(t, DefaultClient)
+	assert.True(t, DefaultClient != nil)
 	assert.Equal(t, DefaultTransport, DefaultClient.Transport)
 
 	// Test that DefaultClient adds User-Agent
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ua := r.Header.Get("User-Agent")
-		assert.Contains(t, ua, "langchaingo/")
-		assert.Contains(t, ua, "Go/")
+		assert.True(t, strings.Contains(ua, "langchaingo/"))
+		assert.True(t, strings.Contains(ua, "Go/"))
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
 
 	resp, err := DefaultClient.Get(server.URL)
-	require.NoError(t, err)
+	assert.NoErr(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 }
@@ -180,7 +180,7 @@ func TestApiKeyTransport_RoundTrip(t *testing.T) {
 			}
 
 			req, err := http.NewRequest(http.MethodGet, "https://api.example.com/data", nil)
-			require.NoError(t, err)
+			assert.NoErr(t, err)
 
 			// Set existing API key if specified
 			if tt.existingKey != "" {
@@ -190,8 +190,8 @@ func TestApiKeyTransport_RoundTrip(t *testing.T) {
 			}
 
 			resp, err := transport.RoundTrip(req)
-			require.NoError(t, err)
-			assert.NotNil(t, resp)
+			assert.NoErr(t, err)
+			assert.True(t, resp != nil)
 
 			// Check the API key in the processed request
 			actualKey := mock.lastRequest.URL.Query().Get("key")
@@ -220,7 +220,7 @@ func TestApiKeyTransport_NilTransport(t *testing.T) {
 	client := &http.Client{Transport: transport}
 
 	resp, err := client.Get(server.URL)
-	require.NoError(t, err)
+	assert.NoErr(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 }
@@ -233,11 +233,11 @@ func TestApiKeyTransport_PreservesOtherParams(t *testing.T) {
 	}
 
 	req, err := http.NewRequest(http.MethodGet, "https://api.example.com/data?foo=bar&baz=qux", nil)
-	require.NoError(t, err)
+	assert.NoErr(t, err)
 
 	resp, err := transport.RoundTrip(req)
-	require.NoError(t, err)
-	assert.NotNil(t, resp)
+	assert.NoErr(t, err)
+	assert.True(t, resp != nil)
 
 	// Check that all query parameters are preserved
 	query := mock.lastRequest.URL.Query()
@@ -249,5 +249,5 @@ func TestApiKeyTransport_PreservesOtherParams(t *testing.T) {
 	originalQuery := req.URL.Query()
 	assert.Equal(t, "bar", originalQuery.Get("foo"))
 	assert.Equal(t, "qux", originalQuery.Get("baz"))
-	assert.Empty(t, originalQuery.Get("key"))
+	assert.True(t, originalQuery.Get("key") == "")
 }

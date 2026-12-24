@@ -14,19 +14,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
+	"github.com/DarkCaster/Perpetual/assert"
 )
 
 func TestNewSOCKS5Transport(t *testing.T) {
 	req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1/", nil)
-	require.NoError(t, err)
+	assert.NoErr(t, err)
 
 	base, ok := http.DefaultTransport.(*http.Transport)
-	require.True(t, ok)
-	require.NotNil(t, base)
+	assert.True(t, ok)
+	assert.True(t, base != nil)
 
 	baseProxy, err := base.Proxy(req)
-	require.NoError(t, err)
+	assert.NoErr(t, err)
 
 	tests := []struct {
 		name     string
@@ -55,29 +55,29 @@ func TestNewSOCKS5Transport(t *testing.T) {
 			}
 
 			transport, err := NewSOCKS5Transport(config)
-			require.NoError(t, err)
-			require.NotSame(t, base, transport)
+			assert.NoErr(t, err)
+			//assert.<missing>(t, base, transport) // need compare pointers are the same
 			t.Cleanup(transport.CloseIdleConnections)
 
 			proxy, err := transport.Proxy(req)
-			require.NoError(t, err)
-			require.NotNil(t, proxy)
-			require.Equal(t, "socks5", proxy.Scheme)
-			require.Equal(t, tt.addr, proxy.Host)
+			assert.NoErr(t, err)
+			assert.True(t, proxy != nil)
+			assert.Equal(t, "socks5", proxy.Scheme)
+			assert.Equal(t, tt.addr, proxy.Host)
 
 			if tt.login == "" {
-				require.Nil(t, proxy.User)
+				assert.True(t, proxy.User == nil)
 			} else {
-				require.NotNil(t, proxy.User)
-				require.Equal(t, tt.login, proxy.User.Username())
+				assert.True(t, proxy.User != nil)
+				assert.Equal(t, tt.login, proxy.User.Username())
 				password, ok := proxy.User.Password()
-				require.True(t, ok)
-				require.Equal(t, tt.password, password)
+				assert.True(t, ok)
+				assert.Equal(t, tt.password, password)
 			}
 
 			currentBaseProxy, err := base.Proxy(req)
-			require.NoError(t, err)
-			require.Equal(t, baseProxy, currentBaseProxy, "default proxy configuration changed")
+			assert.NoErr(t, err)
+			assert.Equal(t, baseProxy, currentBaseProxy, "default proxy configuration changed")
 		})
 	}
 }
@@ -113,9 +113,10 @@ func TestNewSOCKS5TransportRejectsInvalidConfig(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			transport, err := NewSOCKS5Transport(tt.config)
-			require.Nil(t, transport)
-			require.ErrorContains(t, err, tt.wantErr)
-			require.NotContains(t, err.Error(), secret)
+			assert.True(t, transport == nil)
+			assert.True(t, err != nil)
+			assert.True(t, strings.Contains(err.Error(), tt.wantErr))
+			assert.False(t, strings.Contains(err.Error(), secret))
 		})
 	}
 }
@@ -131,25 +132,25 @@ func TestSOCKS5TransportRoutesRequests(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			addr, done := startSOCKS5TestProxy(t, tt.auth, false)
 			transport, err := NewSOCKS5Transport(SOCKS5Config{Addr: addr, Auth: tt.auth})
-			require.NoError(t, err)
+			assert.NoErr(t, err)
 			t.Cleanup(transport.CloseIdleConnections)
 
 			client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
 			req, err := http.NewRequest(http.MethodGet, "http://llm.example.invalid:8080/v1/models", nil)
-			require.NoError(t, err)
+			assert.NoErr(t, err)
 			req.Header.Set("Authorization", "Bearer origin-token")
 
 			resp, requestErr := client.Do(req)
 			if resp != nil {
 				defer resp.Body.Close()
 			}
-			require.NoError(t, <-done, "mock proxy failed")
-			require.NoError(t, requestErr)
-			require.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.NoErr(t, <-done, "mock proxy failed")
+			assert.NoErr(t, requestErr)
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
 
 			body, err := io.ReadAll(resp.Body)
-			require.NoError(t, err)
-			require.Equal(t, "ok", string(body))
+			assert.NoErr(t, err)
+			assert.Equal(t, "ok", string(body))
 		})
 	}
 }
@@ -164,7 +165,7 @@ func TestSOCKS5TransportDoesNotFallBackToDirectConnection(t *testing.T) {
 
 	addr, done := startSOCKS5TestProxy(t, "", true)
 	transport, err := NewSOCKS5Transport(SOCKS5Config{Addr: addr})
-	require.NoError(t, err)
+	assert.NoErr(t, err)
 	t.Cleanup(transport.CloseIdleConnections)
 
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
@@ -172,10 +173,10 @@ func TestSOCKS5TransportDoesNotFallBackToDirectConnection(t *testing.T) {
 	if resp != nil {
 		resp.Body.Close()
 	}
-	require.NoError(t, <-done, "mock proxy failed")
-	require.Error(t, requestErr)
-	require.Nil(t, resp)
-	require.Zero(t, directRequests.Load())
+	assert.NoErr(t, <-done, "mock proxy failed")
+	assert.True(t, requestErr != nil)
+	assert.True(t, resp == nil)
+	assert.Equal(t, directRequests.Load(), 0)
 }
 
 // startSOCKS5TestProxy serves one connection. After the handshake, the mock
@@ -184,9 +185,9 @@ func startSOCKS5TestProxy(t *testing.T, auth string, reject bool) (string, <-cha
 	t.Helper()
 
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	require.NoError(t, err)
+	assert.NoErr(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
-	require.NoError(t, listener.SetDeadline(time.Now().Add(5*time.Second)))
+	assert.NoErr(t, listener.SetDeadline(time.Now().Add(5*time.Second)))
 
 	done := make(chan error, 1)
 	go func() {

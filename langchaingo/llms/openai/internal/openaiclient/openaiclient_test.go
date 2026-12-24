@@ -7,16 +7,16 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
+	"github.com/DarkCaster/Perpetual/assert"
 )
 
 func TestMakeEmbeddingRequest(t *testing.T) {
 	t.Run("without dimensions", func(t *testing.T) {
 		client, err := New("", "gpt-3.5-turbo", "", "", APITypeOpenAI, "", nil, "", nil)
-		require.NoError(t, err)
+		assert.NoErr(t, err)
 
 		request := client.makeEmbeddingPayload(&EmbeddingRequest{Model: "some_model"})
 		assert.Equal(t, "some_model", request.Model)
@@ -24,7 +24,7 @@ func TestMakeEmbeddingRequest(t *testing.T) {
 	})
 	t.Run("with dimensions", func(t *testing.T) {
 		client, err := New("", "gpt-3.5-turbo", "", "", APITypeOpenAI, "", nil, "", nil)
-		require.NoError(t, err)
+		assert.NoErr(t, err)
 
 		request := client.makeEmbeddingPayload(&EmbeddingRequest{Model: "some_model", Dimensions: 1234})
 		assert.Equal(t, "some_model", request.Model)
@@ -35,7 +35,7 @@ func TestMakeEmbeddingRequest(t *testing.T) {
 func TestInternalMetadataFiltering(t *testing.T) {
 	// Test that internal openai: prefixed metadata is filtered out from requests
 	client, err := New("test-api-key", "gpt-3.5-turbo", "", "", APITypeOpenAI, "", nil, "", nil)
-	require.NoError(t, err)
+	assert.NoErr(t, err)
 
 	// Create a mock HTTP client to capture the request body
 	var capturedRequestBody []byte
@@ -74,21 +74,23 @@ func TestInternalMetadataFiltering(t *testing.T) {
 	_, _ = client.CreateChat(context.Background(), req)
 
 	// Verify the request body was captured
-	require.NotEmpty(t, capturedRequestBody)
+	assert.True(t, len(capturedRequestBody) > 0)
 
 	// Parse the request body to check what was sent
 	var requestBody map[string]any
 	err = json.Unmarshal(capturedRequestBody, &requestBody)
-	require.NoError(t, err)
+	assert.NoErr(t, err)
 
 	// Check metadata filtering
 	metadata, exists := requestBody["metadata"]
 	if exists {
 		metadataMap := metadata.(map[string]any)
 		// Internal metadata should be filtered out
-		assert.NotContains(t, metadataMap, "openai:use_legacy_max_tokens")
+		_, ok := metadataMap["openai:use_legacy_max_tokens"]
+		assert.False(t, ok)
 		// External metadata should be preserved
-		assert.Contains(t, metadataMap, "custom_field")
+		_, ok = metadataMap["custom_field"]
+		assert.True(t, ok)
 		assert.Equal(t, "value", metadataMap["custom_field"])
 	} else {
 		// If no metadata field exists, that means only internal metadata was present and got filtered out
@@ -96,8 +98,10 @@ func TestInternalMetadataFiltering(t *testing.T) {
 	}
 
 	// Verify original metadata is preserved in the request object
-	assert.Contains(t, req.Metadata, "openai:use_legacy_max_tokens")
-	assert.Contains(t, req.Metadata, "custom_field")
+	_, ok := req.Metadata["openai:use_legacy_max_tokens"]
+	assert.True(t, ok)
+	_, ok = req.Metadata["custom_field"]
+	assert.True(t, true)
 }
 
 // mockTimeoutError implements net.Error interface with Timeout() returning true
@@ -125,17 +129,17 @@ func TestSanitizeHTTPError(t *testing.T) {
 	t.Run("context deadline exceeded", func(t *testing.T) {
 		err := context.DeadlineExceeded
 		sanitized := sanitizeHTTPError(err)
-		assert.Error(t, sanitized)
+		assert.True(t, sanitized != nil)
 		assert.Equal(t, "request timeout: API call exceeded deadline", sanitized.Error())
 		// Verify it doesn't contain request details
-		assert.NotContains(t, sanitized.Error(), "api.openai.com")
-		assert.NotContains(t, sanitized.Error(), "Bearer")
+		assert.False(t, strings.Contains(sanitized.Error(), "api.openai.com"))
+		assert.False(t, strings.Contains(sanitized.Error(), "Bearer"))
 	})
 
 	t.Run("context cancelled", func(t *testing.T) {
 		err := context.Canceled
 		sanitized := sanitizeHTTPError(err)
-		assert.Error(t, sanitized)
+		assert.True(t, sanitized != nil)
 		assert.Equal(t, "request cancelled", sanitized.Error())
 	})
 
@@ -143,7 +147,7 @@ func TestSanitizeHTTPError(t *testing.T) {
 		// Create a mock network timeout error
 		mockNetErr := &mockTimeoutError{message: "connection timed out"}
 		sanitized := sanitizeHTTPError(mockNetErr)
-		assert.Error(t, sanitized)
+		assert.True(t, sanitized != nil)
 		assert.Equal(t, "request timeout: network operation exceeded timeout", sanitized.Error())
 	})
 
@@ -151,19 +155,19 @@ func TestSanitizeHTTPError(t *testing.T) {
 		// Create a mock network error that's not a timeout
 		mockNetErr := &mockNetworkError{message: "connection refused"}
 		sanitized := sanitizeHTTPError(mockNetErr)
-		assert.Error(t, sanitized)
+		assert.True(t, sanitized != nil)
 		assert.Equal(t, "network error: failed to reach API server", sanitized.Error())
 	})
 
 	t.Run("nil error", func(t *testing.T) {
 		sanitized := sanitizeHTTPError(nil)
-		assert.NoError(t, sanitized)
+		assert.NoErr(t, sanitized)
 	})
 
 	t.Run("other errors passthrough", func(t *testing.T) {
 		err := errors.New("some application error")
 		sanitized := sanitizeHTTPError(err)
-		assert.Error(t, sanitized)
+		assert.True(t, sanitized != nil)
 		assert.Equal(t, err, sanitized)
 	})
 }

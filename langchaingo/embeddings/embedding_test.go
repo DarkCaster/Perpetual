@@ -3,7 +3,7 @@ package embeddings
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/DarkCaster/Perpetual/assert"
 )
 
 func TestBatchTexts(t *testing.T) {

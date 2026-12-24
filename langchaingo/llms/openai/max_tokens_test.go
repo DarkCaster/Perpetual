@@ -4,10 +4,9 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/DarkCaster/Perpetual/assert"
 	"github.com/DarkCaster/Perpetual/langchaingo/llms"
 	"github.com/DarkCaster/Perpetual/langchaingo/llms/openai/internal/openaiclient"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestMaxTokensFieldSerialization(t *testing.T) {
@@ -66,12 +65,12 @@ func TestMaxTokensFieldSerialization(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Marshal the request
 			data, err := json.Marshal(tt.request)
-			require.NoError(t, err)
+			assert.NoErr(t, err)
 
 			// Unmarshal to a map to check fields
 			var result map[string]any
 			err = json.Unmarshal(data, &result)
-			require.NoError(t, err)
+			assert.NoErr(t, err)
 
 			// For tests with both fields, verify only one is present
 			hasMaxTokens := result["max_tokens"] != nil

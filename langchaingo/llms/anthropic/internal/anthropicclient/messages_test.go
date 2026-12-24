@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/stretchr/testify/require"
+	"github.com/DarkCaster/Perpetual/assert"
 )
 
 func Test_parseStreamingMessageResponse_withEmptyInput(t *testing.T) {
@@ -19,23 +19,23 @@ func Test_parseStreamingMessageResponse_withEmptyInput(t *testing.T) {
 	result, err := parseStreamingMessageResponse(ctx, response, payload)
 
 	// Verify results
-	require.NoError(t, err, "Parsing should complete without errors")
-	require.NotNil(t, result, "Result should not be nil")
+	assert.NoErr(t, err, "Parsing should complete without errors")
+	assert.True(t, result != nil, "Result should not be nil")
 
 	// Additional assertions could verify specific content parsed from the SSE stream
-	require.Equal(t, "msg_01KpsxABJ1CZwpfVuT6XFz7T", result.ID, "Message ID should match expected value")
-	require.Equal(t, "claude-3-7-sonnet-latest", result.Model, "Model should match expected value")
-	require.Equal(t, "assistant", result.Role, "Role should be 'assistant'")
-	require.Len(t, result.Content, 2, "Content should contain two blocks")
+	assert.Equal(t, "msg_01KpsxABJ1CZwpfVuT6XFz7T", result.ID, "Message ID should match expected value")
+	assert.Equal(t, "claude-3-7-sonnet-latest", result.Model, "Model should match expected value")
+	assert.Equal(t, "assistant", result.Role, "Role should be 'assistant'")
+	assert.Equal(t, len(result.Content), 2, "Content should contain two blocks")
 
 	firstContent, ok := result.Content[0].(*TextContent)
-	require.True(t, ok, "First content block should be of type TextContent")
-	require.Equal(t, "I can help you find your current IP address. Let me retrieve that information for you.", firstContent.Text, "First content block text should match expected value")
+	assert.True(t, ok, "First content block should be of type TextContent")
+	assert.Equal(t, "I can help you find your current IP address. Let me retrieve that information for you.", firstContent.Text, "First content block text should match expected value")
 
 	secondContent, ok := result.Content[1].(*ToolUseContent)
-	require.True(t, ok, "Second content block should be of type ToolUseContent")
-	require.Equal(t, "get_current_ip_address", secondContent.Name, "Tool use name should match expected value")
-	require.Empty(t, secondContent.Input, "Tool use input should be empty")
+	assert.True(t, ok, "Second content block should be of type ToolUseContent")
+	assert.Equal(t, "get_current_ip_address", secondContent.Name, "Tool use name should match expected value")
+	assert.True(t, len(secondContent.Input) == 0, "Tool use input should be empty")
 }
 
 func Test_parseStreamingMessageResponse_withInputJSONDeltas(t *testing.T) {
@@ -48,23 +48,23 @@ func Test_parseStreamingMessageResponse_withInputJSONDeltas(t *testing.T) {
 	result, err := parseStreamingMessageResponse(ctx, response, payload)
 
 	// Verify results
-	require.NoError(t, err, "Parsing should complete without errors")
-	require.NotNil(t, result, "Result should not be nil")
+	assert.NoErr(t, err, "Parsing should complete without errors")
+	assert.True(t, result != nil, "Result should not be nil")
 
 	// Additional assertions could verify specific content parsed from the SSE stream
-	require.Equal(t, "msg_01QdDq6hdDLd5v9fndWvs43Z", result.ID, "Message ID should match expected value")
-	require.Equal(t, "claude-3-7-sonnet-latest", result.Model, "Model should match expected value")
-	require.Equal(t, "assistant", result.Role, "Role should be 'assistant'")
-	require.Len(t, result.Content, 2, "Content should contain two blocks")
+	assert.Equal(t, "msg_01QdDq6hdDLd5v9fndWvs43Z", result.ID, "Message ID should match expected value")
+	assert.Equal(t, "claude-3-7-sonnet-latest", result.Model, "Model should match expected value")
+	assert.Equal(t, "assistant", result.Role, "Role should be 'assistant'")
+	assert.Equal(t, len(result.Content), 2, "Content should contain two blocks")
 
 	firstContent, ok := result.Content[0].(*TextContent)
-	require.True(t, ok, "First content block should be of type TextContent")
-	require.Equal(t, "I can help you get the current time. Let me check that for you.", firstContent.Text, "First content block text should match expected value")
+	assert.True(t, ok, "First content block should be of type TextContent")
+	assert.Equal(t, "I can help you get the current time. Let me check that for you.", firstContent.Text, "First content block text should match expected value")
 
 	secondContent, ok := result.Content[1].(*ToolUseContent)
-	require.True(t, ok, "Second content block should be of type ToolUseContent")
-	require.Equal(t, "get_current_time", secondContent.Name, "Tool use name should match expected value")
-	require.Equal(t, map[string]any{
+	assert.True(t, ok, "Second content block should be of type ToolUseContent")
+	assert.Equal(t, "get_current_time", secondContent.Name, "Tool use name should match expected value")
+	assert.Equal(t, map[string]any{
 		"format": "2006-01-02 15:04:05",
 	}, secondContent.Input, "Tool use input should match expected value")
 }
