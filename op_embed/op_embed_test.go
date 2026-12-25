@@ -1070,6 +1070,227 @@ func TestEmbedNormalWithoutChangesPreservesEntries(t *testing.T) {
 	mock.assertTotal(t, 0)
 }
 
+var embedCorruptIndexFixtures = []struct {
+	name string
+	data []byte
+}{
+	// 0xc1 is reserved in MessagePack.
+	{name: "malformed", data: []byte{0xc1}},
+	// A one-element array header without its required element.
+	{name: "truncated", data: []byte{0x91}},
+}
+
+func TestEmbedFullRebuildWithCorruptStorage(t *testing.T) {
+	outcomes := []struct {
+		name       string
+		failGood   bool
+		failSecond bool
+	}{
+		{name: "success"},
+		{name: "partial-failure", failSecond: true},
+		{name: "all-failed", failGood: true, failSecond: true},
+	}
+
+	for _, fixture := range embedCorruptIndexFixtures {
+		for _, outcome := range outcomes {
+			t.Run(fixture.name+"/"+outcome.name, func(t *testing.T) {
+				p := newEmbedTestProject(t)
+				p.seed(t, map[string]string{
+					"good.go":     "original good contents",
+					"second.go":   "original second contents",
+					"filtered.go": "filtered contents",
+				})
+				p.assertDimensions(t, 2, "good.go", "second.go", "filtered.go")
+				p.write(t, "good.go", embedGoodContents)
+				p.write(t, "second.go", embedNewContents)
+				filter := p.filter(t, `^filtered\.go$`)
+
+				if err := os.WriteFile(p.storagePath(), fixture.data, 0o644); err != nil {
+					t.Fatalf("write corrupt index: %v", err)
+				}
+				before := p.snapshot(t)
+
+				// A rebuild must determine dimensionality from its own results,
+				// independently of the previous index and its readability.
+				goodVectors := [][]float32{{0.2, 0.3, 0.4}}
+				secondVectors := [][]float32{{0.5, 0.6, 0.7}}
+				goodReply := embedMockReply{Vectors: goodVectors}
+				secondReply := embedMockReply{Vectors: secondVectors}
+				if outcome.failGood {
+					goodReply = embedMockReply{Failure: "query"}
+				}
+				if outcome.failSecond {
+					secondReply = embedMockReply{Failure: "query"}
+				}
+
+				mock := p.configureMock(t, map[string][]embedMockReply{
+					embedGoodContents: {goodReply},
+					embedNewContents:  {secondReply},
+				}, func() {
+					// Check during generation, before the operation can save
+					// replacement data. Do not call Fatalf in the HTTP handler.
+					data, err := os.ReadFile(p.storagePath())
+					if err != nil {
+						t.Errorf("old index unavailable during rebuild: %v", err)
+						return
+					}
+					if !bytes.Equal(data, before.data) {
+						t.Error("corrupt index changed before rebuild processing finished")
+					}
+				})
+
+				p.run(t, outcome.failGood || outcome.failSecond,
+					"-m", "full", "-x", filter)
+
+				if outcome.failGood && outcome.failSecond {
+					// Failing to regenerate anything must preserve even an
+					// unreadable index byte-for-byte.
+					p.assertStorageUnchanged(t, before)
+				} else {
+					want := make(map[string]embedTestRecord)
+					wantChanged := []string{"filtered.go"}
+					if outcome.failGood {
+						wantChanged = append(wantChanged, "good.go")
+					} else {
+						want["good.go"] = p.currentRecord(t, "good.go", goodVectors)
+					}
+					if outcome.failSecond {
+						wantChanged = append(wantChanged, "second.go")
+					} else {
+						want["second.go"] = p.currentRecord(t, "second.go", secondVectors)
+					}
+					slices.Sort(wantChanged)
+
+					p.assertStored(t, want)
+					p.assertDimensions(t, 3, "good.go", "second.go", "filtered.go")
+					p.assertChanged(t, wantChanged...)
+				}
+
+				wantGoodRequests := 1
+				if outcome.failGood {
+					wantGoodRequests = 2
+				}
+				wantSecondRequests := 1
+				if outcome.failSecond {
+					wantSecondRequests = 2
+				}
+				mock.assertCount(t, embedGoodContents, wantGoodRequests)
+				mock.assertCount(t, embedNewContents, wantSecondRequests)
+				mock.assertCount(t, "filtered contents", 0)
+				mock.assertTotal(t, wantGoodRequests+wantSecondRequests)
+			})
+		}
+	}
+}
+
+func TestEmbedFullRebuildReplacesCorruptStorageWithEmptyIndex(t *testing.T) {
+	cases := []struct {
+		name    string
+		files   map[string]string
+		filters []string
+	}{
+		{
+			name: "only-empty-sources",
+			files: map[string]string{
+				"empty.go":      "",
+				"whitespace.go": " \t\r\n\u00a0\u2003",
+			},
+		},
+		{
+			name: "no-project-files",
+		},
+		{
+			name: "all-project-files-filtered",
+			files: map[string]string{
+				"filtered.go": "contents excluded from the rebuild",
+			},
+			filters: []string{`^filtered\.go$`},
+		},
+	}
+
+	for _, fixture := range embedCorruptIndexFixtures {
+		for _, tc := range cases {
+			t.Run(fixture.name+"/"+tc.name, func(t *testing.T) {
+				p := newEmbedTestProject(t)
+				names := make([]string, 0, len(tc.files))
+				for name, contents := range tc.files {
+					p.write(t, name, contents)
+					names = append(names, name)
+				}
+				slices.Sort(names)
+
+				if err := os.WriteFile(p.storagePath(), fixture.data, 0o644); err != nil {
+					t.Fatalf("write corrupt index: %v", err)
+				}
+				mock := p.configureMock(t, nil)
+
+				args := []string{"-m", "full"}
+				if len(tc.filters) > 0 {
+					args = append(args, "-x", p.filter(t, tc.filters...))
+				}
+				p.run(t, false, args...)
+
+				// Preserve the existing empty-rebuild policy: successfully
+				// handling empty sources or having no selected work may
+				// replace the previous index with a valid empty index.
+				p.assertStored(t, map[string]embedTestRecord{})
+				p.assertDimensions(t, 0, names...)
+				p.assertChanged(t, names...)
+				mock.assertTotal(t, 0)
+			})
+		}
+	}
+}
+
+func TestEmbedCorruptStorageRequiresFullRebuild(t *testing.T) {
+	modes := []struct {
+		name   string
+		mode   string
+		single bool
+	}{
+		{name: "normal", mode: "normal"},
+		{name: "normal-single-file", mode: "normal", single: true},
+		{name: "dryrun", mode: "dryrun"},
+		{name: "dryrun-single-file", mode: "dryrun", single: true},
+		{name: "query", mode: "query"},
+		{name: "full-single-file", mode: "full", single: true},
+	}
+
+	for _, fixture := range embedCorruptIndexFixtures {
+		for _, tc := range modes {
+			t.Run(fixture.name+"/"+tc.name, func(t *testing.T) {
+				p := newEmbedTestProject(t)
+				p.write(t, "selected.go", embedGoodContents)
+				args := embedTestModeArgs(t, p, tc.mode)
+				if tc.single {
+					args = append(args, "-i", "selected.go")
+				}
+
+				if err := os.WriteFile(p.storagePath(), fixture.data, 0o644); err != nil {
+					t.Fatalf("write corrupt index: %v", err)
+				}
+				before := p.snapshot(t)
+				mock := p.configureMock(t, nil)
+
+				var panicValue any
+				output := captureEmbedTestStdout(t, func() {
+					panicValue = p.invoke(args...)
+				})
+
+				if panicValue == nil ||
+					!strings.Contains(fmt.Sprint(panicValue), "Failed to load embeddings:") {
+					t.Fatalf("expected index-loading failure, got %v", panicValue)
+				}
+				if output != "" {
+					t.Fatalf("index-loading failure produced stdout: %q", output)
+				}
+				p.assertStorageUnchanged(t, before)
+				mock.assertTotal(t, 0)
+			})
+		}
+	}
+}
+
 func TestEmbedFullRebuildAllowsDimensionChange(t *testing.T) {
 	p := newEmbedTestProject(t)
 	p.seed(t, map[string]string{
@@ -1270,6 +1491,62 @@ func TestEmbedFullRebuildCanSaveEmptyIndex(t *testing.T) {
 	}
 }
 
+func assertEmbedRebuildDiagnostic(t *testing.T, panicValue any, details ...string) {
+	t.Helper()
+
+	if panicValue == nil {
+		t.Fatal("expected dimension validation to panic")
+	}
+	message := fmt.Sprint(panicValue)
+	for _, fragment := range append([]string{"embed -m full"}, details...) {
+		if !strings.Contains(message, fragment) {
+			t.Errorf("diagnostic %q does not contain %q", message, fragment)
+		}
+	}
+	if strings.Contains(message, "-f") {
+		t.Errorf("diagnostic recommends the obsolete -f flag: %q", message)
+	}
+}
+
+func TestEmbedRejectsInconsistentStoredDimensions(t *testing.T) {
+	for _, mode := range []string{"normal", "dryrun", "query", "full"} {
+		t.Run(mode, func(t *testing.T) {
+			p := newEmbedTestProject(t)
+			p.seed(t, map[string]string{
+				"selected.go": "original selected contents",
+				"other.go":    "original other contents",
+			})
+			if err := utils.SaveEmbeddings(
+				p.storagePath(),
+				map[string]string{
+					"selected.go": p.oldRecords["selected.go"].Checksum,
+					"other.go":    p.oldRecords["other.go"].Checksum,
+				},
+				map[string][][]float32{
+					"selected.go": {{0.2, 0.3, 0.4}},
+					"other.go":    {{0.8, 0.6}},
+				},
+			); err != nil {
+				t.Fatalf("write index with inconsistent dimensions: %v", err)
+			}
+
+			args := embedTestModeArgs(t, p, mode)
+			if mode == "full" {
+				// FULL with -i is not a full rebuild and must validate the
+				// existing index rather than silently discarding it.
+				args = append(args, "-i", "selected.go")
+			}
+			before := p.snapshot(t)
+			mock := p.configureMock(t, nil)
+
+			panicValue := p.invoke(args...)
+			assertEmbedRebuildDiagnostic(t, panicValue, "Vectors dimensions inconsistency")
+			p.assertStorageUnchanged(t, before)
+			mock.assertTotal(t, 0)
+		})
+	}
+}
+
 func TestEmbedRejectsDimensionChangeOutsideFullRebuild(t *testing.T) {
 	for _, mode := range []string{"normal", "full"} {
 		t.Run(mode, func(t *testing.T) {
@@ -1287,10 +1564,11 @@ func TestEmbedRejectsDimensionChangeOutsideFullRebuild(t *testing.T) {
 			// Even with "-m full", "-i" selects a single file rather than a
 			// full rebuild, so the old index's dimensionality remains binding.
 			panicValue := p.invoke("-m", mode, "-i", "selected.go")
-			if panicValue == nil ||
-				!strings.Contains(fmt.Sprint(panicValue), "Vector dimensions mismatch") {
-				t.Fatalf("expected dimension mismatch panic, got %v", panicValue)
-			}
+			assertEmbedRebuildDiagnostic(t, panicValue,
+				"Vector dimensions mismatch",
+				"selected.go",
+				"expected 2, got 3",
+			)
 
 			p.assertStorageUnchanged(t, before)
 			p.assertStored(t, p.oldRecords)

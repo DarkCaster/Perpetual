@@ -63,7 +63,7 @@ func SimilaritySearchStage(
 	logger.Traceln("Done loading embeddings")
 
 	if vectorDimensions < 0 {
-		logger.Panicln("Vectors dimensions inconsistency detected for existing embeddings, check your LLM embeddings configuration and rebuild all embeddings by running embed operation with -f flag")
+		logger.Panicln("Vectors dimensions inconsistency detected for existing embeddings, check your LLM embeddings configuration and rebuild all embeddings by running 'embed -m full'")
 	}
 
 	if vectorDimensions == 0 {
@@ -94,7 +94,7 @@ func SimilaritySearchStage(
 	for i, vector := range searchVectors {
 		if len(vector) != vectorDimensions {
 			logger.Panicf(
-				"Vector dimensions mismatch for vector %d: expected %d, got %d, please check your LLM configuration and rebuild all embeddings if needed by running embed operation with -f flag",
+				"Vector dimensions mismatch for vector %d: expected %d, got %d, please check your LLM configuration and rebuild all embeddings if needed by running 'embed -m full'",
 				i, vectorDimensions, len(vector))
 		}
 	}

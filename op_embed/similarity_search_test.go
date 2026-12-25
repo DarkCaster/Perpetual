@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DarkCaster/Perpetual/config"
 	"github.com/DarkCaster/Perpetual/logging"
 	"github.com/DarkCaster/Perpetual/utils"
 )
@@ -509,6 +510,137 @@ func TestSimilaritySearchStageDisabledDoesNotLoadIndex(t *testing.T) {
 	}
 }
 
+func assertSimilaritySearchRebuildDiagnostic(t *testing.T, panicValue any, details ...string) {
+	t.Helper()
+
+	if panicValue == nil {
+		t.Fatal("expected dimension validation to panic")
+	}
+	message := fmt.Sprint(panicValue)
+	for _, fragment := range append([]string{"embed -m full"}, details...) {
+		if !strings.Contains(message, fragment) {
+			t.Errorf("diagnostic %q does not contain %q", message, fragment)
+		}
+	}
+	if strings.Contains(message, "-f") {
+		t.Errorf("diagnostic recommends the obsolete -f flag: %q", message)
+	}
+}
+
+// Query generation loads project configuration and constructs a connector
+// before consulting the cache. Supply valid local configuration and cached
+// vectors so the dimension check can be exercised without an API request.
+func configureSimilaritySearchCachedQuery(t *testing.T, perpetualDir, query string, vectors [][]float32) {
+	t.Helper()
+
+	values := config.GetProjectConfigTemplate()
+	for key, value := range values {
+		if _, ok := value.(string); ok {
+			values[key] = "Similarity search test."
+		}
+	}
+	for _, key := range []string{
+		config.K_ProjectFilesBlacklist,
+		config.K_ProjectFilesWhitelist,
+		config.K_ProjectTestFilesBlacklist,
+		config.K_ProjectFilesIncrModeRx,
+		config.K_ProjectFilenameTagsRx,
+		config.K_ProjectDeleteTagsRx,
+		config.K_ProjectCodeTagsRx,
+	} {
+		values[key] = []string{}
+	}
+	values[config.K_ProjectFilenameTags] = []string{"<filename>", "</filename>"}
+	values[config.K_ProjectDeleteTags] = []string{"<delete>", "</delete>"}
+	values[config.K_ProjectNoUploadCommentsRx] = []string{`^###NOUPLOAD###`}
+	values[config.K_ProjectMdCodeMappings] = [][]string{{`.*`, "text"}}
+	values[config.K_ProjectFilesIncrModeMinLen] = [][]any{{`.*`, 8192}}
+
+	if err := utils.SaveJsonFile(filepath.Join(perpetualDir, config.ProjectConfigFile), values); err != nil {
+		t.Fatalf("write project configuration: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(perpetualDir, utils.LockFileName), nil, 0o644); err != nil {
+		t.Fatalf("write project lock: %v", err)
+	}
+
+	const profile = "OPENAI98462"
+	for _, variable := range os.Environ() {
+		key, _, _ := strings.Cut(variable, "=")
+		if !strings.HasPrefix(key, profile+"_") {
+			continue
+		}
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatalf("unset inherited %s: %v", key, err)
+		}
+	}
+	t.Setenv("PERPETUAL_DIR", perpetualDir)
+	t.Setenv("LLM_PROVIDER_OP_EMBED", profile)
+	t.Setenv(profile+"_AUTH", "similarity-search-test-token")
+	t.Setenv(profile+"_MODEL_OP_EMBED", "similarity-search-test-model")
+	// A cache miss must never send a request to a real provider.
+	t.Setenv(profile+"_BASE_URL", "http://127.0.0.1:1/v1")
+	t.Setenv(profile+"_ON_FAIL_RETRIES_OP_EMBED", "0")
+
+	ClearCache()
+	t.Cleanup(ClearCache)
+	WriteToCache(query, vectors)
+}
+
+func TestSimilaritySearchStageRejectsQueryDimensionMismatch(t *testing.T) {
+	for _, mode := range []SimilarFileSelectMode{SelectAggressive, SelectConservative} {
+		t.Run(fmt.Sprintf("mode=%d", mode), func(t *testing.T) {
+			logger := isolateSimilaritySearchStageTest(t)
+			perpetualDir := t.TempDir()
+			path := filepath.Join(perpetualDir, utils.EmbeddingsFileName)
+			writeSimilaritySearchTestIndex(t, path, map[string][][]float32{
+				"source.go": {{1, 0}},
+			})
+
+			const query = "Find related implementation."
+			configureSimilaritySearchCachedQuery(t, perpetualDir, query, [][]float32{
+				{0.2, 0.3, 0.4},
+			})
+
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read index before search: %v", err)
+			}
+
+			var panicValue any
+			func() {
+				defer func() {
+					panicValue = recover()
+				}()
+
+				SimilaritySearchStage(
+					mode,
+					5,
+					perpetualDir,
+					[]string{query},
+					[]string{"query"},
+					[]string{"source.go"},
+					nil,
+					logger,
+				)
+			}()
+
+			assertSimilaritySearchRebuildDiagnostic(t, panicValue,
+				"Vector dimensions mismatch for vector 0",
+				"expected 2, got 3",
+			)
+
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read index after rejected search: %v", err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatal("query dimension validation modified the embeddings index")
+			}
+		})
+	}
+}
+
 func TestSimilaritySearchStageRejectsInvalidIndexBeforeQueryGeneration(t *testing.T) {
 	logger := isolateSimilaritySearchStageTest(t)
 
@@ -588,6 +720,9 @@ func TestSimilaritySearchStageRejectsInvalidIndexBeforeQueryGeneration(t *testin
 				// error to verify that validation happens first.
 				if panicValue == nil || !strings.Contains(fmt.Sprint(panicValue), tt.wantPanic) {
 					t.Fatalf("panic = %v, want an error containing %q", panicValue, tt.wantPanic)
+				}
+				if !tt.malformed {
+					assertSimilaritySearchRebuildDiagnostic(t, panicValue, tt.wantPanic)
 				}
 
 				after, err := os.ReadFile(path)

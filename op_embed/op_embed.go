@@ -200,15 +200,26 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 
 	embeddingsFilePath := filepath.Join(perpetualDir, utils.EmbeddingsFileName)
 
-	//load old embeddings file
-	logger.Traceln("Loading embeddings")
-	embeddings, oldChecksums, vectorDimensions, err := utils.GetEmbeddings(embeddingsFilePath, fileNames)
-	if err != nil {
-		logger.Panicln("Failed to load embeddings:", err)
+	// A full rebuild does not need the previous index, which may be malformed
+	// or truncated. Keep its on-disk contents untouched until saving results.
+	// With -i, even FULL mode updates only one file and must load the old index.
+	fullRebuild := force && inputFile == ""
+	var embeddings map[string][][]float32
+	var oldChecksums map[string]string
+	var vectorDimensions int
+	if fullRebuild {
+		logger.Debugln("Preparing full embeddings rebuild; keeping existing storage until processing finishes")
+		embeddings = make(map[string][][]float32)
+		oldChecksums = make(map[string]string)
+	} else {
+		logger.Traceln("Loading embeddings")
+		embeddings, oldChecksums, vectorDimensions, err = utils.GetEmbeddings(embeddingsFilePath, fileNames)
+		if err != nil {
+			logger.Panicln("Failed to load embeddings:", err)
+		}
+		logger.Traceln("Done loading embeddings")
 	}
-	logger.Traceln("Done loading embeddings")
 
-	fullRebuild := false
 	var filesToEmbed []string
 	if mode != "QUERY" && inputFile != "" {
 		// Check if requested file is within fileNames array
@@ -221,15 +232,9 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 			logger.Panicln("Requested file not found in project")
 		}
 		filesToEmbed = utils.NewSlice(requestedFile)
-	} else if force {
-		fullRebuild = true
-		logger.Debugln("Preparing full embeddings rebuild; keeping existing storage until processing finishes")
+	} else if fullRebuild {
 		filesToEmbed = utils.NewSlice(fileNames...)
 		sort.Strings(filesToEmbed)
-		// Clear only the in-memory index. Old vectors must not be mixed with
-		// results from a potentially different model or dimensionality.
-		embeddings = make(map[string][][]float32)
-		vectorDimensions = 0
 	} else {
 		logger.Traceln("Detecting changes")
 		filesToEmbed = utils.GetChangedFiles(oldChecksums, fileChecksums)
@@ -241,7 +246,7 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 	}
 
 	if vectorDimensions < 0 {
-		logger.Panicln("Vectors dimensions inconsistency detected for existing embeddings, check your LLM embeddings configuration and rebuild all embeddings by running embed operation with -f flag")
+		logger.Panicln("Vectors dimensions inconsistency detected for existing embeddings, check your LLM embeddings configuration and rebuild all embeddings by running 'embed -m full'")
 	}
 
 	// Filter filesToEmbed with the user blacklist. Existing embeddings retain
@@ -359,7 +364,7 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 				for _, vector := range vectors {
 					if len(vector) != vectorDimensions {
 						logger.Panicf(
-							"Vector dimensions mismatch for file %s: expected %d, got %d, please check your LLM configuration and rebuild all embeddings if needed by running embed operation with -f flag",
+							"Vector dimensions mismatch for file %s: expected %d, got %d, please check your LLM configuration and rebuild all embeddings if needed by running 'embed -m full'",
 							filePath,
 							vectorDimensions,
 							len(vector))
