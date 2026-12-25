@@ -6,7 +6,7 @@ Generated embeddings are stored in `.perpetual/.embeddings.msgpack`.
 
 ## Usage
 
-The `embed` operation is optional and will only function when an embedding model is configured via environment variables in your `.env` file. It is supported by the OpenAI and Generic providers, depending on the specific provider/model capabilities. Local Ollama instances and any other OpenAI API-compatible services are used through the `generic` provider. Anthropic does not support embeddings.
+The `embed` operation is optional and requires an embedding model configured through environment variables. It is supported by the OpenAI and Generic providers, depending on the specific provider and model capabilities. Local Ollama instances and other OpenAI API-compatible services are used through the `generic` provider. Anthropic does not support embeddings.
 
 ```sh
 Perpetual embed -m <mode> [flags]
@@ -15,17 +15,19 @@ Perpetual embed -m <mode> [flags]
 The operation mode is selected with the required `-m` flag, which accepts one of the following values:
 
 - `normal` — re-embed only changed files.
-- `dryrun` — do not generate embeddings, just list files that would be embedded.
+- `dryrun` — do not generate embeddings; list files that would be processed.
 - `full` — re-embed all files, even those with up-to-date embeddings.
 - `query` — read a question from a file or stdin and find relevant files using embeddings.
 
 These modes correspond to two primary behaviors:
 
-1. **Embedding Generation Mode (`normal`, `dryrun`, `full`):** Processes your project files, detects changes, and regenerates embeddings as needed.
+1. **Embedding Generation Mode (`normal`, `dryrun`, `full`):** Processes project files, detects changes, and regenerates embeddings as needed.
 
-2. **Question/Search Mode (`query`):** Updates embeddings as needed and then performs semantic search to find files relevant to a specific question or query.
+2. **Question/Search Mode (`query`):** Updates embeddings as needed and then performs semantic search to find files relevant to a question or query.
 
-When invoked in `normal`, `dryrun`, or `full` mode, `embed` processes your project files. It is also called internally by other operations, such as `doc`, `explain`, and `implement`, to keep embeddings updated and to complement LLM-driven file selection with local similarity search when annotation updates and embeddings are enabled. When properly set up, you generally do not need to run the `embed` operation manually except to force a rebuild, test configuration, or run standalone semantic search.
+The operation is also called internally by operations such as `doc`, `explain`, and `implement` to keep embeddings updated and complement LLM-driven file selection with local similarity search. Skipping annotation updates also skips the associated internal embedding update, although existing embeddings may still be used for search.
+
+When properly set up, you generally do not need to run `embed` manually except to force a rebuild, test configuration, or run a standalone semantic search.
 
 Available flags:
 
@@ -33,16 +35,19 @@ Available flags:
   Select the operation mode: `normal`, `dryrun`, `full`, or `query` (required).
 
 - `-i <file>`  
-  Input file. For `normal`/`dryrun`/`full` modes: forcefully (re)embed a single project file, even if its embedding already exists. The file path must point to a file inside the project and must pass the project whitelist/blacklist filters. If a user filter is supplied with `-x`, the requested file is still subject to that filter. For `query` mode: path to any text/markdown file with the question, or `-` to read the question from stdin.
+  Input file. For `normal`/`dryrun`/`full` modes, select a single project file for processing even if its embedding already exists. The path must point to a file inside the project and must pass the project whitelist/blacklist filters. If a user filter is supplied with `-x`, the requested file is still subject to that filter. In `dryrun` mode, no embedding is generated. For `query` mode, provide a path to a text or Markdown file containing the question, or `-` to read it from stdin.
 
 - `-s <limit>`  
-  Limit the number of files returned that are relevant to the question (default: 5). Used with `query` mode. A value of `0` disables similarity search output.
+  Set the target number of relevant files returned in `query` mode (default: 5). A value of `0` disables similarity search output. A question split into multiple search vectors can result in more files than the specified limit.
 
 - `-u`  
-  In `query` mode, exclude files matching the project test-file blacklist from embedding updates and search results (test files are included by default when this flag is omitted). This flag has no effect in the embedding generation modes (`normal`/`dryrun`/`full`).
+  In `query` mode, exclude files matching the project test-file blacklist from embedding updates and search results. Test files are included by default. This flag has no effect in `normal`/`dryrun`/`full` modes.
 
 - `-x <file>`  
-  Path to a JSON file containing an array of regex filters used to exclude files. In embedding generation modes, matching files are skipped for embedding. In question/search mode, matching files are skipped both from embedding updates and from search results.
+  Path to a JSON file containing an array of regex filters used to exclude files. In embedding generation modes, matching files are skipped. In `query` mode, matching files are excluded from both embedding updates and search results.
+
+- `-nr`  
+  Temporarily disable configured LLM text-request size limits for the process. The size check applies to text-generation queries, not embedding requests.
 
 - `-v`  
   Enable debug logging.
@@ -51,7 +56,7 @@ Available flags:
   Enable both debug and trace logging.
 
 - `-h`  
-  Show help message and exit.
+  Show the help message. Supply a valid `-m` value when requesting help.
 
 ## Examples
 
@@ -61,7 +66,7 @@ Available flags:
    Perpetual embed -m dryrun
    ```
 
-2. **Force regenerate embeddings for the entire project:**
+2. **Force regeneration of embeddings for the entire project:**
 
    ```sh
    Perpetual embed -m full
@@ -93,9 +98,9 @@ Available flags:
 
 ## LLM Configuration
 
-To enable embeddings, set the appropriate model and parameters in your `.perpetual/.env` or global `.env` file. Embedding is supported for the OpenAI and Generic providers, depending on the selected model and API endpoint. Local Ollama instances and other OpenAI API-compatible services are configured through the `generic` provider. Anthropic does not support embeddings.
+To enable embeddings, set the appropriate model and parameters in a project-local or global `.env` file, or export them in the environment. Embedding is supported for the OpenAI and Generic providers, depending on the selected model and API endpoint. Local Ollama instances and other OpenAI API-compatible services are configured through the `generic` provider. Anthropic does not support embeddings.
 
-Standalone `embed` runs fail if no usable embedding provider/model is configured. Internal calls from other operations silently skip embedding updates when embeddings are unavailable.
+Standalone `embed` runs, including `dryrun`, fail if the embedding connector cannot be configured. A successfully configured connector does not guarantee that the endpoint or model supports embeddings; errors may occur when a request is made. Internal calls from other operations skip embedding updates when the connector cannot be configured.
 
 ### Key Environment Variables
 
@@ -109,10 +114,17 @@ Standalone `embed` runs fail if no usable embedding provider/model is configured
 
   For the `embed` operation, the operation-specific model variable must be set for the OpenAI and Generic providers. The generic `<PROVIDER>_MODEL` fallback is not used for embedding mode.
 
-- **Authentication (generic provider):**  
+- **OpenAI Authentication:**  
+  `OPENAI_AUTH` or `OPENAI_API_KEY`
+
+  A nonempty authentication value is required for the OpenAI provider.
+
+- **Generic Provider Configuration:**  
   `GENERIC_AUTH_TYPE` (`Bearer` by default, or `Basic`)  
   `GENERIC_AUTH` (API key/token, or `login:password` for Basic auth)  
-  `GENERIC_BASE_URL` (required for the generic provider)
+  `GENERIC_BASE_URL` (required)
+
+  Authentication is optional in the connector, although most remote providers require it. `GENERIC_API_KEY` is also accepted as a fallback for `GENERIC_AUTH`.
 
 - **Document Chunking:**  
   `<PROVIDER>_EMBED_DOC_CHUNK_SIZE` (default: 1024)  
@@ -122,7 +134,7 @@ Standalone `embed` runs fail if no usable embedding provider/model is configured
   `<PROVIDER>_EMBED_SEARCH_CHUNK_SIZE` (default: 4096)  
   `<PROVIDER>_EMBED_SEARCH_CHUNK_OVERLAP` (default: 128)
 
-  Overlap values must be smaller than the corresponding chunk sizes, otherwise the connector fails to initialize.
+  Values are in characters, not tokens. Overlap values must be smaller than the corresponding chunk sizes, otherwise the connector fails to initialize. Unset, invalid, or nonpositive values use the defaults.
 
 - **Score Threshold:**  
   `<PROVIDER>_EMBED_SCORE_THRESHOLD` (default: 0.0)
@@ -143,12 +155,13 @@ Standalone `embed` runs fail if no usable embedding provider/model is configured
 
 - **OpenAI Service Tier:**  
   `OPENAI_SERVICE_TIER_OP_EMBED` (fallback to `OPENAI_SERVICE_TIER`)  
-  `OPENAI_SERVICE_TIER_FALLBACK`
+  `OPENAI_SERVICE_TIER_FALLBACK`  
+  `OPENAI_SERVICE_TIER_FALLBACK_RETRIES` (default: 0)
 
-  If configured, service tier options are also applied to embedding requests. The fallback tier may be activated after eligible OpenAI rate-limit or server-side failures.
+  If configured, service tier options are also applied to embedding requests. The fallback tier may be activated after eligible OpenAI rate-limit or server-side failures. The retries setting specifies additional eligible failures before activation.
 
 - **Model-Specific Prefixes (generic provider):**  
-  You can set `GENERIC_EMBED_DOC_PREFIX` and `GENERIC_EMBED_SEARCH_PREFIX` to prepend custom text to each document or search query before embedding. Some embedding models expect a specific prefix. Refer to the model's documentation or Hugging Face model card for recommended prefixes. These variables apply to any model served through the generic provider, including local Ollama models (for example, `nomic-embed-text-v1.5` commonly uses `search_document:` and `search_query:` prefixes, while `snowflake-arctic-embed2` does not require prefixes).
+  Set `GENERIC_EMBED_DOC_PREFIX` and `GENERIC_EMBED_SEARCH_PREFIX` to prepend custom text to each document or search query before it is split into chunks. Some embedding models expect a specific prefix. Refer to the model's documentation or Hugging Face model card for recommended prefixes. These variables apply to models served through the generic provider, including local Ollama models.
 
 ## Example Configurations in `.env` Files
 
@@ -230,7 +243,7 @@ GENERIC_EMBED_SEARCH_PREFIX="Process following search query:\n"
    Locate the project root and Perpetual directory (`.perpetual`).
 
 2. **Configuration Loading**  
-   Load `.env` files, `project.json`, and create the embedding connector. If the selected provider/model does not support embeddings, a standalone run fails.
+   Load `.env` files and project configuration, then create the embedding connector. A standalone run fails if the connector cannot be configured.
 
 3. **File Listing & Filtering**  
    Gather project files and apply project whitelist/blacklist rules from `project.json`.
@@ -239,70 +252,76 @@ GENERIC_EMBED_SEARCH_PREFIX="Process following search query:\n"
    Compute SHA-256 checksums for files to detect content changes.
 
 5. **Load Existing Embeddings**  
-   Read stored embeddings and checksums from `.perpetual/.embeddings.msgpack`. Inconsistent vector dimensions in the stored data cause a fatal error; rebuild all embeddings with `-m full` in that case.
+   Read stored embeddings and checksums from `.perpetual/.embeddings.msgpack`. A full rebuild without `-i` skips loading the old index, so it can recover from malformed storage or inconsistent dimensions. A `full` run with `-i` still loads the existing index.
 
 6. **Determine Files to Embed**  
-   - With `-i` (in `normal`/`dryrun`/`full` mode), select the specified file.  
-   - With `-m full`, remove the old embeddings storage and select all project files.  
+   - With `-i`, select the specified file.
+   - With `-m full` and no `-i`, select all project files for a full rebuild.
    - Otherwise, select files whose checksums have changed or whose embeddings are missing.
 
 7. **Apply User Filters**  
-   Exclude files matching user-provided regex patterns from `-x`. For skipped files, old checksums are preserved where possible so they can be reconsidered on later runs.
+   Exclude files matching user-provided regex patterns from `-x`. In normal and single-file updates, existing vectors and checksums are retained for skipped files. A full rebuild starts with an empty index, so filtered-out files are not retained in the rebuilt index.
 
 8. **Dry Run (optional)**  
-   If `-m dryrun` is specified, output the list of files to be embedded and exit.
+   If `-m dryrun` is specified, output the list of files to be processed and exit.
 
 9. **Generate Embeddings**  
-   For each selected file:  
-   - Read file content.  
-   - Split it into chunks with overlap based on configuration.  
-   - Call the configured embedding provider.  
-   - Retry transient failures according to provider retry settings.  
+   For each selected file:
+   - Read the file content.
+   - Skip generation for empty or whitespace-only files and remove any existing vectors for them.
+   - Split other content into chunks with overlap based on configuration.
+   - Call the configured embedding provider.
+   - Retry failures according to provider retry settings.
    - Validate vector dimension consistency.
 
+   No embedding record or checksum marker is stored for an empty file, so it may be reconsidered on later runs.
+
 10. **Save Embeddings**  
-    Update `.perpetual/.embeddings.msgpack` if any embeddings changed.
+    Update `.perpetual/.embeddings.msgpack` when vectors are generated or removed. A full rebuild leaves the old storage in place until results are ready. If every attempted file fails, the old storage is left unchanged; if some files succeed and others fail, the rebuilt index is saved with the successfully processed files and the operation reports an error.
 
 ### Question/Search Mode
 
-When using `-m query`, Perpetual still performs the embedding generation workflow first, so changed or missing embeddings are updated before searching.
+When using `-m query`, Perpetual performs the embedding generation workflow first, so changed or missing embeddings are updated before searching.
 
 1. **Read Question**  
    Load the question from a file with `-i`, or from stdin when `-i` is omitted or set to `-`. Excess line breaks are trimmed and an empty question stops the operation.
 
 2. **Apply Search Filters**  
-   Apply user filters from `-x`. If `-u` is specified, also exclude files matching the project test-file blacklist from embedding updates and search results (test files are included by default).
+   Apply user filters from `-x`. If `-u` is specified, also exclude files matching the project test-file blacklist from embedding updates and search results.
 
 3. **Update Needed Embeddings**  
    Generate or refresh embeddings for changed files that are still eligible after filtering.
 
-4. **Generate Question Embeddings**  
+4. **Load Project Embeddings**  
+   Read project file embeddings from `.perpetual/.embeddings.msgpack`. If no indexed vectors are available for the selected files, the search returns no results without generating question embeddings.
+
+5. **Generate Question Embeddings**  
    Create embeddings for the input question using the configured embedding provider. Search query embeddings are cached in memory during the current process to avoid recomputation.
 
-5. **Load Project Embeddings**  
-   Read project file embeddings from `.perpetual/.embeddings.msgpack`.
-
 6. **Perform Similarity Search**  
-   Calculate cosine similarity between the question embedding and stored project file embeddings. If a file has multiple vectors, the best score for that file is used. Standalone `query` mode uses aggressive file selection, where each search query claims its own share of the result limit.
+   Calculate cosine similarity between the question vectors and stored project file embeddings. If a file has multiple vectors, the best score for that file is used for each search vector. Standalone `query` mode uses aggressive file selection, where each search vector claims a share of the result limit.
 
 7. **Return Results**  
-   Print selected matching files, one per line, limited by `-s` and filtered by the configured similarity threshold.
+   Print selected matching files, one per line, subject to the configured similarity threshold. The `-s` value controls the target result count; multiple search vectors can produce more results than that value.
 
 ### Internal Use for Local Search
 
-Other operations use embeddings for local similarity search in addition to LLM-based file selection. This is used to improve relevance and reduce context pressure, especially when context saving is enabled.
+Other operations use embeddings for local similarity search in addition to LLM-based file selection. This can improve relevance and reduce context pressure, especially when context saving is enabled.
 
-Internal searches may use more than just a direct query. Depending on the operation, Perpetual can also compose search queries from task text, target-file annotations, or generated task summaries. These searches use the same embedding storage and provider configuration as the standalone `embed` operation.
+Internal searches may use more than a direct query. Depending on the operation, Perpetual can also compose search queries from task text, target-file annotations, or generated task summaries. These searches use the same embedding storage and provider configuration as the standalone `embed` operation.
 
-If embeddings are unavailable, context-saving pre-selection is disabled and the full project file list is used instead. Depending on the context saving mode, internal searches may use conservative selection, which promotes files across all search queries before dropping already selected ones.
+If embeddings are unavailable or pre-selection returns no results, context-saving pre-selection falls back to the full project file list. Depending on the context saving mode, internal searches may use conservative selection, which promotes files across all search queries before dropping already selected ones.
 
 ## Best Practices
 
 - **Preferred Models:**  
   - **Local models (via the `generic` provider, e.g. Ollama):**  
-    `snowflake-arctic-embed2` is recommended for high-quality local embeddings.  
+    `snowflake-arctic-embed2` is recommended for high-quality local embeddings.
   - **OpenAI:**  
     `text-embedding-3-small` is a practical minimum recommended model. Adjust `OPENAI_EMBED_DIMENSIONS` if RAM or disk usage is a concern.
+
+- **Rebuilding After Configuration Changes:**  
+  Run `embed -m full` after changing the embedding model, dimensions, document prefix, or chunking settings. File checksums track source content, not embedding configuration, so unchanged files are not automatically re-embedded when these settings change. Use a full rebuild without `-i` to replace an inconsistent or malformed index.
 
 - **Chunk Settings:**  
   Default values are:
@@ -317,7 +336,7 @@ If embeddings are unavailable, context-saving pre-selection is disabled and the 
   Smaller overlaps reduce redundant vectors; larger overlaps can improve continuity at chunk boundaries. These defaults work well for general use with models such as `text-embedding-3-small` and `snowflake-arctic-embed2`. For some locally served models, you may need to lower the search chunk size to avoid context-window overflow or model errors.
 
 - **Resource Optimization:**  
-  For very large projects, consider increasing `DOC_CHUNK_SIZE` to reduce the number of generated vectors, trading off granularity for performance. You can also experiment with higher `SEARCH_CHUNK_SIZE` for large queries if your provider supports it without errors.
+  For very large projects, consider increasing `DOC_CHUNK_SIZE` to reduce the number of generated vectors, trading off granularity for performance. You can also experiment with a higher `SEARCH_CHUNK_SIZE` for large queries if your provider supports it without errors.
 
 - **Model-Specific Prefixes:**  
   Some embedding models require specific prefixes for optimal performance. Use `GENERIC_EMBED_DOC_PREFIX` and `GENERIC_EMBED_SEARCH_PREFIX` for models served through the generic provider. Check your model's documentation for recommended prefixes. Examples:
