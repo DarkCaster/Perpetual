@@ -237,13 +237,13 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 		logger.Panicln("Vectors dimensions inconsistency detected for existing embeddings, check your LLM embeddings configuration and rebuild all embeddings by running embed operation with -f flag")
 	}
 
-	//filter with user-blacklist, revert checksum for dropped files, so they can be reevaluated next time
+	// Filter filesToEmbed with the user blacklist. Existing embeddings retain
+	// their previous checksums unless new vectors are successfully generated.
 	filesToEmbed, droppedFiles := utils.FilterFilesWithBlacklist(filesToEmbed, userBlacklist)
 	if len(droppedFiles) > 0 {
 		logger.Infoln("Number of files to embed, filtered by blacklists:", len(droppedFiles))
 	}
 	for _, file := range droppedFiles {
-		fileChecksums[file] = oldChecksums[file]
 		logger.Debugln("Filtered-out:", file)
 	}
 
@@ -253,6 +253,15 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 			fmt.Println(file)
 		}
 		return
+	}
+
+	// Keep checksums paired with the embeddings they describe. The current
+	// fileChecksums and loaded oldChecksums remain unchanged throughout processing.
+	// A full rebuild has already cleared embeddings, so it starts with no saved
+	// checksums and cannot mix old vectors with a new model or dimensionality.
+	checksumsToSave := make(map[string]string, len(fileNames))
+	for file := range embeddings {
+		checksumsToSave[file] = oldChecksums[file]
 	}
 
 	logger.Infoln("Generating embeddings, file count:", len(filesToEmbed))
@@ -277,6 +286,7 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 		fileBytes, wrn, err := utils.LoadTextFile(filepath.Join(projectRootDir, filePath))
 		if err != nil {
 			logger.Errorf("Failed to read file %s: %s", filePath, err)
+			errorFlag = true
 			continue
 		}
 		if wrn != "" {
@@ -291,7 +301,6 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 			if err != nil {
 				logger.Errorf("LLM query failed with status %d, error: %s", status, err)
 				if status == llm.QueryInitFailed || onFailRetriesLeft < 1 {
-					fileChecksums[filePath] = oldChecksums[filePath]
 					errorFlag = true
 					break
 				}
@@ -301,9 +310,19 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 			if status == llm.QueryMaxTokens {
 				logger.Errorln("LLM response(s) reached max tokens, that's probably an error with configuration of embedding model")
 				// do not retry, go to the next file
-				fileChecksums[filePath] = oldChecksums[filePath]
 				errorFlag = true
 				break
+			}
+
+			// Empty results must not replace existing embeddings or advance their
+			// checksums. Retry them using the same budget as other generation failures.
+			if len(vectors) == 0 || len(vectors[0]) == 0 {
+				logger.Errorf("No valid embeddings received for file: %s", filePath)
+				if onFailRetriesLeft < 1 {
+					errorFlag = true
+					break
+				}
+				continue
 			}
 
 			// Check vector dimensions consistency
@@ -325,7 +344,10 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 				}
 			}
 
+			// Update vectors and their corresponding checksum together, only after
+			// generation and validation have succeeded.
 			embeddings[filePath] = vectors
+			checksumsToSave[filePath] = fileChecksums[filePath]
 			changedFlag = true
 			break
 		}
@@ -334,7 +356,7 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 	// Save updated embeddings
 	if changedFlag {
 		logger.Infoln("Saving embeddings")
-		if err := utils.SaveEmbeddings(embeddingsFilePath, fileChecksums, embeddings); err != nil {
+		if err := utils.SaveEmbeddings(embeddingsFilePath, checksumsToSave, embeddings); err != nil {
 			logger.Panicln("Failed to save embeddings:", err)
 		}
 		logger.Traceln("Done saving embeddings")
