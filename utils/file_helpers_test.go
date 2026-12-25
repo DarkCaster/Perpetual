@@ -3,9 +3,161 @@ package utils
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"testing"
 )
+
+func TestLoadMsgPackFileNilRoot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nil.msgpack")
+	// Use a raw MessagePack nil root to cover existing empty embedding
+	// indexes independently of the current encoder's behavior.
+	if err := os.WriteFile(path, []byte{0xc0}, 0o644); err != nil {
+		t.Fatalf("write nil fixture: %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		initial embeddingEntries
+	}{
+		{name: "nil-slice"},
+		{name: "empty-slice", initial: embeddingEntries{}},
+		{
+			name: "populated-slice",
+			initial: embeddingEntries{
+				{
+					Filename: "old.go",
+					Checksum: "old-checksum",
+					Vectors:  [][]float32{{0.25, 0.5}},
+				},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := tt.initial
+			if err := LoadMsgPackFile(path, &got); err != nil {
+				t.Fatalf("LoadMsgPackFile returned an error: %v", err)
+			}
+			if got != nil {
+				t.Fatalf("nil root did not clear destination: got %+v", got)
+			}
+		})
+	}
+}
+
+func TestMsgPackFileRoundTrip(t *testing.T) {
+	tests := []struct {
+		name    string
+		entries embeddingEntries
+	}{
+		{name: "nil-slice"},
+		{name: "empty-array", entries: embeddingEntries{}},
+		{
+			name: "nonempty-array",
+			entries: embeddingEntries{
+				{
+					Filename: "first.go",
+					Checksum: "first-checksum",
+					Vectors:  [][]float32{{0.25, 0.5}, {0.75, 1}},
+				},
+				{
+					Filename: "second.go",
+					Checksum: "second-checksum",
+					Vectors:  [][]float32{{1, 0}},
+				},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "round-trip.msgpack")
+			if err := SaveMsgPackFile(path, tt.entries); err != nil {
+				t.Fatalf("SaveMsgPackFile returned an error: %v", err)
+			}
+
+			// Repeated loads exercise decoder pooling and reset behavior.
+			// Alternate between nil and populated destinations to check
+			// allocation as well as replacement of existing contents.
+			for attempt := 0; attempt < 4; attempt++ {
+				var got embeddingEntries
+				if attempt%2 != 0 {
+					got = embeddingEntries{
+						{
+							Filename: "stale.go",
+							Checksum: "stale-checksum",
+							Vectors:  [][]float32{{9, 9}},
+						},
+					}
+				}
+
+				if err := LoadMsgPackFile(path, &got); err != nil {
+					t.Fatalf("load attempt %d returned an error: %v", attempt, err)
+				}
+				if !reflect.DeepEqual(got, tt.entries) {
+					t.Fatalf("load attempt %d:\ngot:  %+v\nwant: %+v", attempt, got, tt.entries)
+				}
+			}
+		})
+	}
+}
+
+func TestLoadMsgPackFileErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		missing bool
+		data    []byte
+	}{
+		{name: "missing-file", missing: true},
+		// 0xc1 is reserved and cannot start a valid MessagePack value.
+		{name: "malformed-data", data: []byte{0xc1}},
+		// A one-element array header without its required element.
+		{name: "truncated-array", data: []byte{0x91}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "invalid.msgpack")
+			if !tt.missing {
+				if err := os.WriteFile(path, tt.data, 0o644); err != nil {
+					t.Fatalf("write invalid fixture: %v", err)
+				}
+			}
+
+			var got embeddingEntries
+			err := LoadMsgPackFile(path, &got)
+			if err == nil {
+				t.Fatal("LoadMsgPackFile unexpectedly succeeded")
+			}
+			if tt.missing && !os.IsNotExist(err) {
+				t.Fatalf("expected a missing-file error, got: %v", err)
+			}
+
+			// A failed decode must not leave pooled decoder state that
+			// interferes with a subsequent successful load.
+			validPath := filepath.Join(dir, "valid.msgpack")
+			want := embeddingEntries{
+				{
+					Filename: "recovered.go",
+					Checksum: "recovered-checksum",
+					Vectors:  [][]float32{{0.25, 0.5}},
+				},
+			}
+			if err := SaveMsgPackFile(validPath, want); err != nil {
+				t.Fatalf("write valid fixture: %v", err)
+			}
+			if err := LoadMsgPackFile(validPath, &got); err != nil {
+				t.Fatalf("load after failure returned an error: %v", err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("load after failure:\ngot:  %+v\nwant: %+v", got, want)
+			}
+		})
+	}
+}
 
 func TestGetFileParamsReturnsDefaultForUnknownFile(t *testing.T) {
 	filePath := filepath.Join(t.TempDir(), "non-existent.txt")

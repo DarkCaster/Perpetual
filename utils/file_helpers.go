@@ -568,7 +568,9 @@ func LoadMsgPackFile(filePath string, v any) error {
 	decoder := msgpack.GetDecoder()
 	decoder.UsePreallocateValues(true)
 	decoder.Reset(file)
-	err = decoder.Decode(&v)
+	// Decode into the caller's destination directly so a MessagePack nil value
+	// can clear it without trying to replace an unaddressable interface value.
+	err = decoder.Decode(v)
 	msgpack.PutDecoder(decoder)
 	return err
 }
