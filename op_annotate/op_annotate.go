@@ -204,13 +204,13 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 
 	oldChecksums := utils.GetChecksumsFromAnnotations(annotationsFilePath, fileNames)
 
-	//filter filesToAnnotate with user-blacklist, revert checksum for dropped files, so they can be reevaluated next time
+	// Filter filesToAnnotate with the user blacklist. Checksums for files without
+	// new annotations will be preserved when preparing the data to save.
 	filesToAnnotate, droppedFiles := utils.FilterFilesWithBlacklist(filesToAnnotate, userBlacklist)
 	if len(droppedFiles) > 0 {
 		logger.Infoln("Number of files to annotate, filtered by user-provided blacklist:", len(droppedFiles))
 	}
 	for _, file := range droppedFiles {
-		fileChecksums[file] = oldChecksums[file]
 		logger.Debugln("Filtered-out:", file)
 	}
 
@@ -257,6 +257,7 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 		})
 	}
 
+	errorFlag := false
 	fileGroups := [][]string{}
 	if connector.GetCachingEnabled() {
 		// Compose files for annotation into the groups that use same prompts for better caching
@@ -275,6 +276,7 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 				}
 			} else {
 				logger.Errorln("Failed to detect annotation prompt for file:", filePath)
+				errorFlag = true
 				continue
 			}
 		}
@@ -298,7 +300,6 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 		fileGroups = utils.NewSlice(filesToAnnotate)
 	}
 
-	errorFlag := false
 	newAnnotations := make(map[string]string)
 	for gi, fileGroup := range fileGroups {
 		if len(fileGroups) > 1 {
@@ -312,6 +313,7 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 				annotatePrompt = values[contextSavingMode]
 			} else {
 				logger.Errorln("Failed to detect annotation prompt for file:", filePath)
+				errorFlag = true
 				continue
 			}
 
@@ -319,6 +321,7 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 			fileBytes, wrn, err := utils.LoadTextFile(filepath.Join(projectRootDir, filePath))
 			if err != nil {
 				logger.Errorf("Failed to read file %s: %s", filePath, err)
+				errorFlag = true
 				continue
 			}
 			if wrn != "" {
@@ -384,7 +387,6 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 				if err != nil {
 					logger.Errorf("LLM query failed with status %d, error: %s", status, err)
 					if onFailRetriesLeft < 1 {
-						fileChecksums[filePath] = oldChecksums[filePath]
 						errorFlag = true
 					}
 					continue
@@ -394,7 +396,6 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 					logger.Errorln("LLM response reached max tokens, consider increasing the limit")
 					//TODO: find out do we have seed parameter set, because regenerating with same seed will fail again, so if true -> make onFailRetriesLeft = 0
 					if onFailRetriesLeft < 1 {
-						fileChecksums[filePath] = oldChecksums[filePath]
 						errorFlag = true
 					}
 					continue
@@ -405,7 +406,6 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 				if len(finalResponse) < 1 {
 					logger.Errorln("No LLM response available")
 					if onFailRetriesLeft < 1 {
-						fileChecksums[filePath] = oldChecksums[filePath]
 						errorFlag = true
 					}
 					continue
@@ -417,20 +417,28 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 		}
 	}
 
-	// Get annotations for files listed in fileChecksums
+	// Load existing annotations for current project files.
 	annotations, err := utils.GetAnnotations(annotationsFilePath, fileNames)
 	if err != nil {
 		logger.Panicln("Failed to read old annotations:", err)
 	}
 
-	// Copy new annotations back to old annotations
-	for element := range newAnnotations {
-		annotations[element] = newAnnotations[element]
+	// Keep annotations and checksums consistent. Only successfully generated
+	// annotations may advance their checksums; existing annotations retain
+	// their previous checksums regardless of why a file was not annotated.
+	checksumsToSave := make(map[string]string, len(fileNames))
+	for _, file := range fileNames {
+		if annotation, ok := newAnnotations[file]; ok {
+			annotations[file] = annotation
+			checksumsToSave[file] = fileChecksums[file]
+		} else if _, ok := annotations[file]; ok {
+			checksumsToSave[file] = oldChecksums[file]
+		}
 	}
 
 	// Save updated annotations
 	logger.Infoln("Saving annotations")
-	if err := utils.SaveAnnotations(annotationsFilePath, fileChecksums, annotations); err != nil {
+	if err := utils.SaveAnnotations(annotationsFilePath, checksumsToSave, annotations); err != nil {
 		logger.Panicln("Failed to save annotations:", err)
 	}
 
