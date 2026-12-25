@@ -129,10 +129,6 @@ func (c *Client) setHeaders(req *http.Request, betaHeaders []string) {
 	}
 }
 
-func (c *Client) do(ctx context.Context, path string, payloadBytes []byte) (*http.Response, error) {
-	return c.doWithHeaders(ctx, path, payloadBytes, nil)
-}
-
 func (c *Client) doWithHeaders(ctx context.Context, path string, payloadBytes []byte, betaHeaders []string) (*http.Response, error) {
 	if c.baseURL == "" {
 		c.baseURL = DefaultBaseURL

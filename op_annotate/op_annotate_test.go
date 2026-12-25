@@ -463,7 +463,7 @@ type annotateEnvSetting struct {
 func parseAnnotateEnvSettings(contents string) map[string]annotateEnvSetting {
 	result := make(map[string]annotateEnvSetting)
 
-	for _, line := range strings.Split(contents, "\n") {
+	for line := range strings.SplitSeq(contents, "\n") {
 		line = strings.TrimSpace(line)
 		optional := strings.HasPrefix(line, "#")
 		if optional {
@@ -869,7 +869,7 @@ func TestAnnotateSuccessfulModesUpdateAndPruneEntries(t *testing.T) {
 			mock := p.configureMock(t, false, map[string]annotateMockReply{
 				"ANNOTATE_TEST_CHANGED_FILE":   {Text: "Updated changed annotation."},
 				"ANNOTATE_TEST_UNCHANGED_FILE": {Text: "Updated unchanged annotation."},
-				newFileMarker:                 {Text: "New file annotation."},
+				newFileMarker:                  {Text: "New file annotation."},
 			})
 
 			p.run(t, false, "-m", mode)

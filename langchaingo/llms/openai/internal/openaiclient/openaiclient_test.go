@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -170,6 +173,202 @@ func TestSanitizeHTTPError(t *testing.T) {
 		assert.True(t, sanitized != nil)
 		assert.Equal(t, err, sanitized)
 	})
+}
+
+func TestSanitizeHTTPErrorSOCKS5(t *testing.T) {
+	const (
+		requestUser     = "sensitive-request-user"
+		requestPassword = "sensitive-request-password"
+		apiKey          = "sensitive-request-api-key"
+		wrapperSecret   = "sensitive-wrapper-information"
+	)
+
+	requestURL := &url.URL{
+		Scheme: "https",
+		Host:   "api.example.invalid",
+		Path:   "/v1/chat/completions",
+		User:   url.UserPassword(requestUser, requestPassword),
+	}
+	query := url.Values{}
+	query.Set("api_key", apiKey)
+	requestURL.RawQuery = query.Encode()
+
+	wrapHTTPError := func(err error) error {
+		return &url.Error{
+			Op:  http.MethodPost,
+			URL: requestURL.String(),
+			Err: err,
+		}
+	}
+	wrapNetworkError := func(err error) error {
+		return &net.OpError{
+			Op:  "dial",
+			Net: "tcp",
+			Err: fmt.Errorf("%s: %w", wrapperSecret, err),
+		}
+	}
+
+	wrappers := []struct {
+		name string
+		wrap func(error) error
+	}{
+		{
+			name: "unwrapped",
+			wrap: func(err error) error { return err },
+		},
+		{
+			name: "HTTP wrapper",
+			wrap: wrapHTTPError,
+		},
+		{
+			name: "application and HTTP wrappers",
+			wrap: func(err error) error {
+				return fmt.Errorf("%s: %w", wrapperSecret, wrapHTTPError(err))
+			},
+		},
+		{
+			name: "enclosing network operation",
+			wrap: wrapNetworkError,
+		},
+		{
+			name: "HTTP and enclosing network operation",
+			wrap: func(err error) error {
+				return wrapHTTPError(wrapNetworkError(err))
+			},
+		},
+	}
+
+	failures := []struct {
+		name   string
+		reason string
+	}{
+		{
+			name:   "no acceptable authentication methods",
+			reason: "no acceptable authentication methods",
+		},
+		{
+			name:   "username and password rejected",
+			reason: "username/password authentication failed",
+		},
+		{
+			name:   "proxy connection refused",
+			reason: "dial tcp 192.0.2.1:1080: connect: connection refused",
+		},
+	}
+
+	for _, failure := range failures {
+		t.Run(failure.name, func(t *testing.T) {
+			for _, wrapper := range wrappers {
+				t.Run(wrapper.name, func(t *testing.T) {
+					socksErr := &net.OpError{
+						Op:     "socks connect",
+						Net:    "tcp",
+						Source: &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 1080},
+						Addr:   &net.TCPAddr{IP: net.IPv4(198, 51, 100, 2), Port: 443},
+						Err:    errors.New(failure.reason),
+					}
+
+					sanitized := sanitizeHTTPError(wrapper.wrap(socksErr))
+					if sanitized == nil {
+						t.Fatal("expected a sanitized SOCKS5 error")
+					}
+
+					want := "socks connect tcp 192.0.2.1:1080->198.51.100.2:443: " + failure.reason
+					assert.Equal(t, want, sanitized.Error())
+
+					for _, sensitive := range []string{
+						requestUser,
+						requestPassword,
+						apiKey,
+						wrapperSecret,
+						requestURL.String(),
+					} {
+						assert.False(t, strings.Contains(sanitized.Error(), sensitive),
+							"sanitized SOCKS5 error contains outer request information")
+					}
+					assert.False(t, strings.Contains(sanitized.Error(), "network error: failed to reach API server"))
+
+					// Do not retain an error chain that could expose discarded details.
+					assert.True(t, errors.Unwrap(sanitized) == nil)
+					assert.False(t, errors.Is(sanitized, socksErr))
+				})
+			}
+		})
+	}
+}
+
+func TestSanitizeHTTPErrorSOCKS5ContextAndTimeout(t *testing.T) {
+	tests := []struct {
+		name  string
+		cause error
+		want  string
+	}{
+		{
+			name:  "context deadline exceeded",
+			cause: context.DeadlineExceeded,
+			want:  "request timeout: API call exceeded deadline",
+		},
+		{
+			name:  "context cancelled",
+			cause: context.Canceled,
+			want:  "request cancelled",
+		},
+		{
+			name:  "network timeout",
+			cause: &mockTimeoutError{message: "sensitive network timeout details"},
+			want:  "request timeout: network operation exceeded timeout",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := &url.Error{
+				Op:  http.MethodPost,
+				URL: "https://request-user:request-password@api.example.invalid/v1/chat/completions?api_key=secret",
+				Err: &net.OpError{
+					Op:  "socks connect",
+					Net: "tcp",
+					Err: tt.cause,
+				},
+			}
+
+			sanitized := sanitizeHTTPError(fmt.Errorf("send request: %w", err))
+			if sanitized == nil {
+				t.Fatal("expected a sanitized error")
+			}
+			assert.Equal(t, tt.want, sanitized.Error())
+			assert.True(t, errors.Unwrap(sanitized) == nil)
+		})
+	}
+}
+
+func TestSanitizeHTTPErrorNonSOCKS5NetworkError(t *testing.T) {
+	// Ordinary HTTP/network failures must remain generic even when they carry
+	// request credentials or mention SOCKS authentication in their text.
+	for _, reason := range []string{
+		"connection refused",
+		"no acceptable authentication methods",
+		"username/password authentication failed",
+	} {
+		t.Run(reason, func(t *testing.T) {
+			err := &url.Error{
+				Op:  http.MethodPost,
+				URL: "https://request-user:request-password@api.example.invalid/v1/chat/completions?api_key=secret",
+				Err: &net.OpError{
+					Op:  "dial",
+					Net: "tcp",
+					Err: errors.New(reason),
+				},
+			}
+
+			sanitized := sanitizeHTTPError(err)
+			if sanitized == nil {
+				t.Fatal("expected a sanitized network error")
+			}
+			assert.Equal(t, "network error: failed to reach API server", sanitized.Error())
+			assert.True(t, errors.Unwrap(sanitized) == nil)
+		})
+	}
 }
 
 type mockHTTPClient struct {

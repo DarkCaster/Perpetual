@@ -81,7 +81,7 @@ func TestMsgPackFileRoundTrip(t *testing.T) {
 			// Repeated loads exercise decoder pooling and reset behavior.
 			// Alternate between nil and populated destinations to check
 			// allocation as well as replacement of existing contents.
-			for attempt := 0; attempt < 4; attempt++ {
+			for attempt := range 4 {
 				var got embeddingEntries
 				if attempt%2 != 0 {
 					got = embeddingEntries{

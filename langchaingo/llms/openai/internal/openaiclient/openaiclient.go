@@ -192,8 +192,9 @@ func (c *Client) buildAzureURL(suffix string, model string) string {
 }
 
 // sanitizeHTTPError sanitizes HTTP client errors to prevent leaking sensitive information.
-// It checks for context deadline/cancellation errors and returns generic timeout messages
-// instead of potentially exposing request details, headers, or other sensitive data.
+// Context cancellation, deadlines, and network timeouts receive generic messages.
+// SOCKS5 connection errors retain their diagnostic details without the surrounding
+// HTTP error, which may contain sensitive request URL information.
 func sanitizeHTTPError(err error) error {
 	if err == nil {
 		return nil
@@ -213,6 +214,24 @@ func sanitizeHTTPError(err error) error {
 	var netErr net.Error
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return errors.New("request timeout: network operation exceeded timeout")
+	}
+
+	// The standard library's SOCKS5 dialer reports failures using a
+	// net.OpError with Op "socks connect". Search through wrappers, including
+	// url.Error and any enclosing net.OpError, to preserve the actual proxy
+	// failure rather than replacing it with a generic network error.
+	for cause := err; cause != nil; {
+		var opErr *net.OpError
+		if !errors.As(cause, &opErr) || opErr == nil {
+			break
+		}
+		if opErr.Op == "socks connect" {
+			// Keep only the SOCKS5 diagnostic, not the outer HTTP request URL
+			// or error chain. Standard SOCKS5 authentication errors describe
+			// the failure without including the supplied credentials.
+			return errors.New(opErr.Error())
+		}
+		cause = opErr.Err
 	}
 
 	// For other network errors, provide generic message without exposing details

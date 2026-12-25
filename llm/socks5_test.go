@@ -84,13 +84,57 @@ func TestLLMConnectorsUseProfileSOCKS5Proxy(t *testing.T) {
 		operation string
 		auth      string
 		stream    bool
-		reject    bool
+		failure   llmSOCKS5TestFailure
+		wantErr   string
 	}{
 		{name: "chat without auth", operation: "ANNOTATE"},
 		{name: "streaming chat with auth", operation: "ANNOTATE", auth: proxyAuth, stream: true},
 		{name: "embeddings without auth", operation: "EMBED"},
 		{name: "embeddings with auth", operation: "EMBED", auth: proxyAuth},
-		{name: "rejected proxy does not fall back", operation: "ANNOTATE", auth: proxyAuth, reject: true},
+		{
+			name:      "rejected proxy does not fall back",
+			operation: "ANNOTATE",
+			auth:      proxyAuth,
+			failure:   llmSOCKS5TestRejectMethods,
+			wantErr:   "no acceptable authentication methods",
+		},
+		{
+			name:      "streaming chat with rejected authentication methods",
+			operation: "ANNOTATE",
+			auth:      proxyAuth,
+			stream:    true,
+			failure:   llmSOCKS5TestRejectMethods,
+			wantErr:   "no acceptable authentication methods",
+		},
+		{
+			name:      "embeddings with rejected authentication methods",
+			operation: "EMBED",
+			auth:      proxyAuth,
+			failure:   llmSOCKS5TestRejectMethods,
+			wantErr:   "no acceptable authentication methods",
+		},
+		{
+			name:      "chat with rejected credentials",
+			operation: "ANNOTATE",
+			auth:      proxyAuth,
+			failure:   llmSOCKS5TestRejectCredentials,
+			wantErr:   "username/password authentication failed",
+		},
+		{
+			name:      "streaming chat with rejected credentials",
+			operation: "ANNOTATE",
+			auth:      proxyAuth,
+			stream:    true,
+			failure:   llmSOCKS5TestRejectCredentials,
+			wantErr:   "username/password authentication failed",
+		},
+		{
+			name:      "embeddings with rejected credentials",
+			operation: "EMBED",
+			auth:      proxyAuth,
+			failure:   llmSOCKS5TestRejectCredentials,
+			wantErr:   "username/password authentication failed",
+		},
 	}
 
 	for _, provider := range []string{"OPENAI", "GENERIC", "ANTHROPIC"} {
@@ -113,7 +157,7 @@ func TestLLMConnectorsUseProfileSOCKS5Proxy(t *testing.T) {
 				t.Cleanup(origin.Close)
 
 				addr, done := startLLMSOCKS5TestProxy(
-					t, provider, strings.TrimPrefix(origin.URL, "http://"), tt.auth, tt.operation == "EMBED", stream, tt.reject,
+					t, provider, strings.TrimPrefix(origin.URL, "http://"), tt.auth, tt.operation == "EMBED", stream, tt.failure,
 				)
 
 				prefix := provider + "98237"
@@ -150,28 +194,46 @@ func TestLLMConnectorsUseProfileSOCKS5Proxy(t *testing.T) {
 				assert.False(t, strings.Contains(debug, "proxy-user"))
 				assert.False(t, strings.Contains(debug, "p:a/ss%word"))
 
+				var (
+					vectors    [][]float32
+					content    string
+					status     QueryStatus
+					requestErr error
+				)
 				if tt.operation == "EMBED" {
-					vectors, status, err := connector.CreateEmbeddings(DocEmbed, "test.txt", "embed this")
-					assert.NoErr(t, err)
-					assert.Equal(t, QueryOk, status)
-					assert.Equal(t, [][]float32{{0.25, 0.5}}, vectors)
+					vectors, status, requestErr = connector.CreateEmbeddings(DocEmbed, "test.txt", "embed this")
 				} else {
 					prompt := AddPlainTextFragment(NewMessage(UserRequest), "hello")
-					content, status, err := connector.Query(false, false, prompt)
-					if tt.reject {
-						assert.True(t, err != nil)
-						assert.Equal(t, QueryFailed, status)
-						assert.True(t, content == "")
-						assert.False(t, strings.Contains(err.Error(), "proxy-user"))
-						assert.False(t, strings.Contains(err.Error(), "p:a/ss%word"))
+					content, status, requestErr = connector.Query(false, false, prompt)
+				}
+
+				if tt.wantErr != "" {
+					if requestErr == nil {
+						t.Fatal("expected a SOCKS5 proxy error")
+					}
+					assert.Equal(t, QueryFailed, status)
+					assert.True(t, content == "")
+					assert.True(t, len(vectors) == 0)
+					assert.True(t, strings.Contains(requestErr.Error(), "socks connect"),
+						"SOCKS5 operation details were lost")
+					assert.True(t, strings.Contains(requestErr.Error(), tt.wantErr),
+						"SOCKS5 failure reason was lost")
+					assert.False(t, strings.Contains(requestErr.Error(), "network error: failed to reach API server"))
+				} else {
+					assert.NoErr(t, requestErr)
+					assert.Equal(t, QueryOk, status)
+					if tt.operation == "EMBED" {
+						assert.Equal(t, [][]float32{{0.25, 0.5}}, vectors)
 					} else {
-						assert.NoErr(t, err)
-						assert.Equal(t, QueryOk, status)
 						assert.Equal(t, "proxied response", content)
 						if isAnthropic {
 							assert.True(t, strings.Contains(rawLog.String(), "proxied response"), "streaming callback did not log the response")
 						}
 					}
+				}
+				if requestErr != nil {
+					assert.False(t, strings.Contains(requestErr.Error(), "proxy-user"))
+					assert.False(t, strings.Contains(requestErr.Error(), "p:a/ss%word"))
 				}
 
 				assert.NoErr(t, <-done, "mock SOCKS5 proxy failed")
@@ -208,8 +270,20 @@ func TestLLMConnectorsRejectInvalidSOCKS5Config(t *testing.T) {
 	}
 }
 
-func startLLMSOCKS5TestProxy(t *testing.T, provider, target, auth string, embedding, stream, reject bool) (string, <-chan error) {
+type llmSOCKS5TestFailure int
+
+const (
+	llmSOCKS5TestNoFailure llmSOCKS5TestFailure = iota
+	llmSOCKS5TestRejectMethods
+	llmSOCKS5TestRejectCredentials
+)
+
+func startLLMSOCKS5TestProxy(t *testing.T, provider, target, auth string, embedding, stream bool, failure llmSOCKS5TestFailure) (string, <-chan error) {
 	t.Helper()
+
+	if failure == llmSOCKS5TestRejectCredentials && auth == "" {
+		t.Fatal("rejecting SOCKS5 credentials requires username/password authentication")
+	}
 
 	const timeout = 5 * time.Second
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -230,13 +304,13 @@ func startLLMSOCKS5TestProxy(t *testing.T, provider, target, auth string, embedd
 			done <- err
 			return
 		}
-		done <- serveLLMSOCKS5TestRequest(conn, provider, target, auth, embedding, stream, reject)
+		done <- serveLLMSOCKS5TestRequest(conn, provider, target, auth, embedding, stream, failure)
 	}()
 
 	return listener.Addr().String(), done
 }
 
-func serveLLMSOCKS5TestRequest(conn net.Conn, provider, target, auth string, embedding, stream, reject bool) error {
+func serveLLMSOCKS5TestRequest(conn net.Conn, provider, target, auth string, embedding, stream bool, failure llmSOCKS5TestFailure) error {
 	reader := bufio.NewReader(conn)
 	var greeting [2]byte
 	if _, err := io.ReadFull(reader, greeting[:]); err != nil {
@@ -257,8 +331,8 @@ func serveLLMSOCKS5TestRequest(conn net.Conn, provider, target, auth string, emb
 	if !slices.Contains(methods, method) {
 		return fmt.Errorf("client did not offer SOCKS5 authentication method %d", method)
 	}
-	if reject {
-		_, err := conn.Write([]byte{5, 0xff})
+	if failure == llmSOCKS5TestRejectMethods {
+		_, err := conn.Write([]byte{5, 0xff}) // No acceptable authentication method.
 		return err
 	}
 	if _, err := conn.Write([]byte{5, method}); err != nil {
@@ -276,6 +350,12 @@ func serveLLMSOCKS5TestRequest(conn net.Conn, provider, target, auth string, emb
 		}
 		if !slices.Equal(got, want) {
 			return fmt.Errorf("incorrect SOCKS5 credentials")
+		}
+		if failure == llmSOCKS5TestRejectCredentials {
+			// Reject after reading the complete authentication request so the
+			// client receives an authentication failure rather than an EOF.
+			_, err := conn.Write([]byte{1, 1})
+			return err
 		}
 		if _, err := conn.Write([]byte{1, 0}); err != nil {
 			return err

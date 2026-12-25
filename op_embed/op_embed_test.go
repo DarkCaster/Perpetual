@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -196,9 +197,7 @@ func (p *embedTestProject) filter(t *testing.T, patterns ...string) string {
 
 func cloneEmbedTestRecords(source map[string]embedTestRecord) map[string]embedTestRecord {
 	result := make(map[string]embedTestRecord, len(source))
-	for name, record := range source {
-		result[name] = record
-	}
+	maps.Copy(result, source)
 	return result
 }
 
