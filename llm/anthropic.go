@@ -267,7 +267,7 @@ func (p *AnthropicLLMConnector) Query(allowCaching bool, trimLastCacheBreakpoint
 	//NOTE: no need to run incrementCacheBreakpointIndices,
 	//because system message placed separately at the anthropic API call
 
-	if p.CacheConfig != "" {
+	if p.GetCachingEnabled() {
 		cacheBreakpointIndex := -1
 		if len(cacheBreakpointIndices) > 0 {
 			cacheBreakpointIndex = cacheBreakpointIndices[len(cacheBreakpointIndices)-1]
@@ -462,7 +462,7 @@ func (p *AnthropicLLMConnector) Query(allowCaching bool, trimLastCacheBreakpoint
 }
 
 func (p *AnthropicLLMConnector) GetCachingEnabled() bool {
-	return p.CacheConfig != ""
+	return p.CacheConfig != "" && p.CacheConfig != "0"
 }
 
 func (p *AnthropicLLMConnector) GetMaxTokensSegments() int {
