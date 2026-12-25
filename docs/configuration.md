@@ -3,10 +3,10 @@
 Perpetual employs a configuration system that allows you to tailor the application's behavior to suit your project's needs. The configuration is divided into two main types:
 
 1. **Environment Configuration**  
-   Machine- and instance-specific LLM settings such as LLM provider details, API keys, and model parameters. These can be set directly in the system environment or defined in `*.env` files (`.env` extension). They should **not** be committed to version control.
+   Machine- and instance-specific settings such as LLM provider details, API keys, and model parameters. These can be set directly in the system environment or defined in `*.env` files. They should **not** be committed to version control.
 
 2. **Project Configuration**  
-   Project-specific settings defined in JSON format. These control aspects such as file-selection filters, LLM prompts for different file types, response parsing tags, context-saving behavior, and operation-specific templates. These files reside in the `.perpetual` subdirectory and can usually be added to version control.
+   Project-specific settings defined in JSON format. These control aspects such as file-selection filters, LLM prompts for different file types, response parsing tags, context-saving behavior, and operation-specific templates. These files reside in the `.perpetual` subdirectory by default and can usually be added to version control.
 
 ## LLM Configuration
 
@@ -20,16 +20,16 @@ LLM settings are read from environment variables and from `.env` files loaded by
    Variables already set in your shell or operating system take highest priority.
 
 2. **Project `*.env` Files**  
-   All files ending in `.env` located in the project's `.perpetual` directory. They are loaded in alphabetical order; a variable already set by the system or by an earlier file is not overridden.
+   All files ending in `.env` located in the project's configuration directory. They are loaded in alphabetical order; a variable already set by the system or by an earlier file is not overridden.
 
 3. **Global `*.env` Files**  
    All files ending in `.env` in your global Perpetual config directory:
    - Unix/Linux: `$HOME/.config/Perpetual/`
    - Windows: `%AppData%\Roaming\Perpetual\`
 
-Project-level settings take precedence over settings from global config directory, and env-variables present in shell at launch time take precedence over both.
+Project-level settings take precedence over settings from the global config directory, and environment variables present in the shell at launch time take precedence over both.
 
-You can use the `perpetual onboard` operation to validate the current environment configuration, or to (re)create a system-wide global `.env` configuration for a supported provider with a single command (see `perpetual onboard -m install -p <provider>`). The `install` mode also accepts `-km` (`Bearer` or `Basic`) to write the auth method and `-k` to write the API key or `login:password` value, while `-m check` prints the active variables, reports missing or invalid ones, and lists the provider and model selected for each operation and stage. Note that `install` mode first removes **all** existing files in the global config directory, so keep copies of any global settings you want to preserve.
+You can use the `perpetual onboard` operation to validate the global environment configuration, or to create a system-wide global `.env` configuration for a supported provider with a single command (see `perpetual onboard -m install -p <provider>`). The `install` mode also accepts `-km` (`Bearer` or `Basic`) to write the auth method and `-k` to write the API key or `login:password` value. The `-m check` mode prints active variables, reports missing or invalid settings, and lists the provider and model selected for each operation and stage. It loads global configuration but does not load project `.env` files. Note that `install` mode first removes **all non-directory files** in the global config directory, so keep copies of any global settings you want to preserve.
 
 By default, `perpetual project -m init -l <lang>` does **not** create `*.env.example` files. Use the `-ex` flag (`perpetual project -m init -l <lang> -ex`) to generate example files named `*.env.example` in `.perpetual` as a reference. **`*.env.example` files are not loaded** by Perpetual.
 
@@ -38,13 +38,13 @@ By default, `perpetual project -m init -l <lang>` does **not** create `*.env.exa
 Use the generated `*.env.example` files as templates. Common settings include:
 
 - **Directory Override**
-  - `PERPETUAL_DIR`: Overrides the default `.perpetual` directory location. If not set, Perpetual searches for a `.perpetual` directory in the current directory and then parent directories. If `PERPETUAL_DIR` is set, the current working directory is treated as the project root.
+  - `PERPETUAL_DIR`: Overrides the default `.perpetual` directory location. If not set, Perpetual searches for a `.perpetual` directory in the current directory and then parent directories. If `PERPETUAL_DIR` is set, the current working directory is treated as the project root. Set this variable in the environment before launching Perpetual, as the directory is located before its `.env` files are loaded.
 
 - **Text Encoding**
   - `FALLBACK_TEXT_ENCODING`: Fallback encoding for files that cannot be read as UTF-8/16/32, for example `"windows-1252"`. If unset, `windows-1252` is used. Encoding names are resolved through `golang.org/x/text/encoding/ianaindex`.
 
 - **Provider Selection**
-  - `LLM_PROVIDER`: Default provider profile. Supported values are `anthropic`, `openai`, and `generic`. Local Ollama instances, Azure OpenAI, and other OpenAI-compatible services must be used through the `generic` provider.
+  - `LLM_PROVIDER`: Default provider profile. Supported values are `anthropic`, `openai`, and `generic`. Local Ollama instances, Azure OpenAI, and other OpenAI-compatible services should use the `generic` provider.
   - `LLM_PROVIDER_OP_<OPERATION>`: Operation- or stage-specific provider override.
 
   Operation names are uppercased internally. Examples:
@@ -61,41 +61,48 @@ Use the generated `*.env.example` files as templates. Common settings include:
 
   You can append a numeric profile suffix to a provider name, for example `generic2` or `openai1`. This makes Perpetual read settings from prefixes such as `GENERIC2_` or `OPENAI1_`.
 
-- **Authentication**  
-  Options depend on the selected provider:
+- **Authentication**
   - `<PROFILE>_AUTH`: Preferred name for the credential — an API key, a bearer token, or `login:password`.
   - `<PROFILE>_API_KEY`: Accepted alternative (checked after `<PROFILE>_AUTH`). Deprecated for the generic profile, but still supported.
   - `<PROFILE>_AUTH_TYPE`: Only used by the `generic` profile: `"Bearer"` (default) or `"Basic"`.
   - `GENERIC_BASE_URL`: Base URL of the OpenAI-compatible endpoint. It is **required** for the generic profile; `OPENAI_BASE_URL` and `ANTHROPIC_BASE_URL` are optional overrides.
   - Authentication is mandatory for the `anthropic` and `openai` profiles, but optional for the generic one (some local servers require no credentials).
 
+- **SOCKS5 Proxy**
+  - `<PROFILE>_SOCKS5_ADDR`: Optional SOCKS5 proxy address, such as `proxy.example.com:1080`. Leave unset to disable the proxy.
+  - `<PROFILE>_SOCKS5_AUTH`: Optional proxy credentials in `login:password` format.
+
+  The proxy applies to requests using that provider profile. If the configured proxy fails, requests do not fall back to a direct connection.
+
 - **Model Selection**
   - `<PROFILE>_MODEL`: Default model name.
   - `<PROFILE>_MODEL_OP_<OPERATION>`: Model override for a specific operation or stage.
-  - Embedding operations require an explicit `<PROFILE>_MODEL_OP_EMBED` value; the generic `<PROFILE>_MODEL` fallback is not used for them. Anthropic does not provide embedding support in Perpetual.
+  - Embedding operations require an explicit `<PROFILE>_MODEL_OP_EMBED` value; the `<PROFILE>_MODEL` fallback is not used for them. Anthropic does not provide embedding support in Perpetual.
 
 - **Common Generation Parameters**
   - `<PROFILE>_MAX_TOKENS`: Default maximum output tokens.
-  - `<PROFILE>_MAX_TOKENS_OP_<OPERATION>`: Operation-specific maximum output tokens. For the Anthropic profile these values are required — the connector cannot be created without them — while the OpenAI and generic profiles simply omit the field when it is unset.
-  - `<PROFILE>_MAX_REQUEST_SIZE`: Maximum request size in characters (counted as UTF-8 runes), calculated as the sum of all text content sent to the LLM. Unset or `0` disables the safeguard; negative values are rejected.
+  - `<PROFILE>_MAX_TOKENS_OP_<OPERATION>`: Operation-specific maximum output tokens. For the Anthropic profile, an operation-specific or default value is required; the OpenAI and generic profiles omit the field when it is unset.
+  - `<PROFILE>_MAX_REQUEST_SIZE`: Maximum text-generation request size in characters, counted as UTF-8 runes across rendered message text. Unset or `0` disables the safeguard; negative values are rejected.
   - `<PROFILE>_MAX_REQUEST_SIZE_OP_<OPERATION>`: Operation-specific request size limit.
-  - `<PROFILE>_MAX_TOKENS_SEGMENTS`: Maximum number of continuation segments when an operation supports continuing after token limit (default `3`).
+  - `<PROFILE>_MAX_TOKENS_SEGMENTS`: Maximum number of continuation segments when an operation supports continuing after the token limit (default `3`).
   - `<PROFILE>_ON_FAIL_RETRIES`: Default retry count for failed LLM calls (default `3`).
   - `<PROFILE>_ON_FAIL_RETRIES_OP_<OPERATION>`: Operation-specific retry count.
   - `<PROFILE>_TEMPERATURE`: Default sampling temperature.
   - `<PROFILE>_TEMPERATURE_OP_<OPERATION>`: Operation-specific sampling temperature.
   - `<PROFILE>_TOP_P`, `<PROFILE>_TOP_K`, `<PROFILE>_SEED`, `<PROFILE>_REPEAT_PENALTY`, `<PROFILE>_FREQ_PENALTY`, `<PROFILE>_PRESENCE_PENALTY`: Provider-dependent tuning options where supported.
 
-  If a request reaches or exceeds the configured request size limit, Perpetual aborts the operation instead of retrying, because resending the same request cannot fix the problem.
+  If a text-generation request reaches or exceeds the configured request size limit, Perpetual aborts the operation instead of retrying, because resending the same request cannot fix the problem. The count is a rough safeguard, not a token count, and may not include text added by later request transformations.
+
+  The `-nr` flag temporarily disables configured request size limits for the current run. It is available for `annotate`, `embed`, `implement`, `doc`, `explain`, and `report`; the override is process-wide and is not saved to configuration. The size check applies to text-generation queries, not embedding requests.
 
 - **Streaming**
   - `<PROFILE>_ENABLE_STREAMING`
   - `<PROFILE>_ENABLE_STREAMING_OP_<OPERATION>`
 
-  Streaming support is provider- and model-dependent. For the generic profile, `0` (default) disables streaming and `1` enables it. For the OpenAI profile, `0` disables streaming, a positive number enables it, and a negative or unset value uses a model-specific setting.
+  Streaming support is provider- and model-dependent. For the generic profile, `0` (default) disables streaming and a positive value enables it. For the OpenAI profile, `0` disables streaming; otherwise, the connector uses streaming where its model-specific handling permits it.
 
 - **Incremental File-Change Mode**
-  - `<PROFILE>_INCRMODE_SUPPORT`: Enables or disables incremental search-and-replace file modification mode (on by default)
+  - `<PROFILE>_INCRMODE_SUPPORT`: Enables or disables incremental search-and-replace file modification mode (on by default).
   - `<PROFILE>_INCRMODE_SUPPORT_OP_<OPERATION>`: Operation-specific override.
   - `<PROFILE>_INCRMODE_RETRIES`: Number of retries for applying incremental changes before falling back to full-file generation.
 
@@ -128,13 +135,14 @@ Use the generated `*.env.example` files as templates. Common settings include:
 - **Prompt Caching**
   - `<PROFILE>_CACHE`
   - `<PROFILE>_CACHE_OP_<OPERATION>`
-  - `<PROFILE>_CACHE_MINREPS`: Minimum number of equal message-history/prefix repetitions before caching becomes effective. Default is `2`.
+  - `<PROFILE>_CACHE_MINREPS`: Minimum number of equal message-history/prefix repetitions used to decide whether caching may be beneficial. Default is `2`.
+  - `<PROFILE>_CACHE_MINREPS_OP_<OPERATION>`: Operation-specific override.
 
-  Allowed values of `<PROFILE>_CACHE`:
+  Values of `<PROFILE>_CACHE`:
   - Anthropic: unset or `0` — do not modify API requests (caching is left at provider defaults); `1` — explicit caching with breakpoints and a 5-minute TTL; `2` — force implicit caching; any other value — explicit caching with that value used as the cache-control TTL (for example `1h`).
   - OpenAI/Generic: unset or `0` — do not modify API requests (implicit caching may still apply); `-1` — declare explicit caching without setting breakpoints, which effectively disables it; `1` — explicit caching with breakpoints; any other value — explicit caching with breakpoints and that value used as TTL.
 
-  Explicit caching is only enabled when the number of repeated identical prefixes reaches `<PROFILE>_CACHE_MINREPS`.
+  Perpetual uses the minimum repetition setting and the operation's expected request pattern to decide whether to allow explicit cache breakpoints. Actual caching also depends on the provider and model. For the last file in implementation stage 4, Perpetual omits the newest explicit breakpoint to avoid an unnecessary cache write; forced Anthropic implicit caching operates independently of these breakpoints.
 
 - **Provider-Specific Request Options**
   - Generic provider:
@@ -144,23 +152,26 @@ Use the generated `*.env.example` files as templates. Common settings include:
   - OpenAI provider:
     - `OPENAI_SERVICE_TIER`
     - `OPENAI_SERVICE_TIER_FALLBACK`: Fallback service tier activated automatically after eligible failures (HTTP 429, 500, 501, 502, 503, 520, or an unexpected finish reason).
+    - `OPENAI_SERVICE_TIER_FALLBACK_RETRIES`: Number of additional eligible failures before activating the fallback; defaults to `0`.
   - Anthropic provider:
     - `ANTHROPIC_THINK_TOKENS`, `ANTHROPIC_TOP_K`, `ANTHROPIC_TOP_P` and their operation-specific variants.
 
 Refer to the comments within the generated `*.env.example` files for provider-specific defaults and additional options. You may create a single `.env` file or multiple `.env` files with settings for the providers you use.
 
-**Security**: `.env` files may contain sensitive credentials. Do not commit them to version control.
+**Security**: `.env` files may contain sensitive credentials. Do not commit them to version control. Raw LLM message logs may also contain source code, prompts, and responses.
 
 ## Project Configuration
 
-Project configuration files allow you to customize Perpetual's behavior on a per-project basis. They are stored as JSON files under the `.perpetual` directory.
+Project configuration files allow you to customize Perpetual's behavior on a per-project basis. They are stored as JSON files under the `.perpetual` directory by default.
 
 ### Configuration Files
 
 - **Global Project Settings**
   - `project.json`: Defines file-selection filters, Markdown code-block mappings, context-saving parameters, filename/code/delete tags, no-upload markers, and incremental mode parsing settings.
   - `description.md`: Optional project description file that provides additional context to the LLM.
-  - `description.md.template`: Template written by `project -m init` when no description file is supplied. It is not loaded by any operation and is meant to be edited into `description.md`.
+  - `description.md.template`: Template written by `project -m init` when no nonempty description file is supplied. It is not loaded by any operation and is meant to be edited into `description.md`.
+
+  Operations that accept `-df` can use another description file or `-df disabled` to disable it. For `report`, `-df` is forwarded to annotation rather than added directly to the report.
 
 - **Operation-Specific Settings**
   - `op_annotate.json`: Prompts for source-file annotation and task annotation.
@@ -169,7 +180,9 @@ Project configuration files allow you to customize Perpetual's behavior on a per
   - `op_explain.json`: Prompts and output formatting for project explanation.
   - `op_report.json`: Prompts and filename formatting for report generation.
 
-Perpetual validates these JSON files against built-in templates when loading them. Missing required keys or extra unknown keys cause configuration loading to fail. Values are additionally type-checked, and regular expressions are compiled at load time, so invalid patterns abort startup.
+Perpetual validates these JSON files against built-in templates when loading them. Missing required keys or extra unknown keys cause configuration loading to fail. String and numeric values and several operation-specific structures are also checked, and relevant regular expressions are compiled during loading.
+
+Running `project -m init` again replaces the generated project and operation configuration files. Back up customizations before reinitializing.
 
 ### Generated and Ignored Runtime Files
 
@@ -181,7 +194,9 @@ Perpetual validates these JSON files against built-in templates when loading the
 - `.perpetual.lock` (lockfile used to prevent running multiple instances at the same time for a single project)
 - `.message_log.txt*` (raw LLM message log and its rotated copies)
 - `.stash`
-- `.implement_state.json` (the `implement` operation's intermediate step-by-step state file, created only by `implement -p start` and consumed by `implement -p finish`)
+- `.implement_state.json` (the `implement` operation's intermediate step-by-step state file, created by `implement -p start` and read by `implement -p finish`)
+
+The saved implementation state is not removed by `-p finish`; a subsequent normal run or `-p start` removes any existing state before proceeding.
 
 The operation JSON files and `project.json` are intended to be project configuration and are normally suitable for version control. Review `description.md` before committing it, because it may contain project-specific or sensitive context.
 
@@ -193,15 +208,15 @@ File path regular expressions are matched against project-root-relative paths. F
 
 - `project_files_whitelist`: Array of regex patterns for files to include.
 - `project_files_blacklist`: Array of regex patterns for files to exclude.
-- `project_test_files_blacklist`: Array of regex patterns for unit-test files. Test files are included by default and are excluded only when an operation is run with its `-u` (exclude tests) flag.
+- `project_test_files_blacklist`: Array of regex patterns for unit-test files. Test files are included by default and are excluded when an applicable operation is run with its `-u` (exclude tests) flag.
 - `files_to_md_code_mappings`: A 2D array of `[pattern, language]` mappings for Markdown code blocks. If no mapping matches, Perpetual falls back to built-in extension-based mappings.
 - `project_index_prompt`: Prompt used when presenting the project file index and annotations to the LLM.
 - `project_index_response`: Simulated response paired with the project index prompt.
 - `project_description_prompt`: Prompt used when adding `description.md` or another project description file to LLM context.
 - `project_description_response`: Simulated response paired with the project description prompt.
-- `filename_tags`: Tags used when embedding filenames in prompts.
+- `filename_tags`: Opening and closing tags used when embedding filenames in prompts.
 - `filename_tags_rx`: Regex pairs used to parse filenames from LLM responses.
-- `delete_tags`: Tags used when representing files selected for deletion.
+- `delete_tags`: Opening and closing tags used when representing files selected for deletion.
 - `delete_tags_rx`: Regex pairs used to parse deletion requests from LLM responses.
 - `code_tags_rx`: Regex pairs used to parse code blocks from LLM responses.
 - `noupload_comments_rx`: Regex patterns for comments that mark files as "no-upload".
@@ -211,10 +226,12 @@ File path regular expressions are matched against project-root-relative paths. F
 - `medium_context_saving_random_percent`: Percentage of randomized files in medium context-saving mode, calculated relative to the selected set.
 - `high_context_saving_select_percent`: Percentage of files to preselect in high context-saving mode.
 - `high_context_saving_random_percent`: Percentage of randomized files in high context-saving mode, calculated relative to the selected set.
-- `files_incremental_mode_min_length`: 2D array of `[pattern, min_length]` records. Incremental file-change mode is only used for files that match a pattern and are at least that many characters long.
+- `files_incremental_mode_min_length`: 2D array of `[pattern, min_length]` records. Incremental file-change mode is only used for files that match a pattern and are at least that many bytes long after text decoding.
 - `files_incremental_mode_rx`: Regex patterns for parsing incremental search-and-replace blocks. The default format uses `SEARCH>>>`, `<<<REPLACE>>>`, and `<<<DONE`.
 
 The `delete_tags` and `delete_tags_rx` entries support the file deletion feature of the `implement` operation, which is useful for refactoring or cleanup tasks. During the planning stage, the LLM can request files to be deleted using the delete tags, and generated stashes record and apply deleted file states.
+
+**No-upload markers are not a general confidentiality boundary.** Annotation and embedding process selected project files without applying the no-upload filter, and a full-code report includes selected source files. Other operation stages have their own filtering behavior. Use project or user blacklist filters to exclude files that must not be processed, and review files and reports before sharing them.
 
 Partial example excerpt:
 
@@ -259,13 +276,13 @@ Several operations support a context-saving flag:
 The mode affects how many project files are considered before asking the LLM to choose or process relevant files.
 
 - `off`: disables context-saving preselection.
-- `medium`: uses medium thresholds and percentages from `project.json`.
-- `high`: uses high thresholds and percentages from `project.json`.
+- `medium`: uses medium percentages from `project.json`.
+- `high`: uses high percentages from `project.json`.
 - `auto` (default): chooses context-saving behavior based on project file count.
 
 For documentation, explanation, and implementation operations, context saving relies on local similarity search when embeddings are available. If embeddings are not configured or local search returns no results, Perpetual falls back to using the full available file list.
 
-For annotation generation, context saving selects the shorter prompt variant from `annotate_file_prompts` when enabled.
+For annotation generation, context saving selects the shorter prompt variant from `annotate_file_prompts` when enabled. In `auto` mode, annotation uses the shorter variant when the file count reaches the medium threshold; stage 1 preselection uses the configured thresholds when the file count exceeds them.
 
 ### `op_*.json` Parameters
 
@@ -296,7 +313,7 @@ Annotation configuration includes:
 Implementation configuration includes prompts and parsing settings for the implementation workflow:
 
 - `implement_comments_rx`: Regex patterns used to find `###IMPLEMENT###` task comments.
-- `filename_embed_rx`: Tag used to substitute the target filename into stage 4 prompts.
+- `filename_embed_rx`: Regex used to substitute the target filename into stage 4 prompts.
 
 Stage 1 file-selection prompts:
 
@@ -322,17 +339,18 @@ Stage 3 file-modification list prompts:
 Stage 4 code generation prompts:
 
 - `stage4_changes_done_prompt`
+- `stage4_changes_done_response`
 - `stage4_process_prompt`
 - `stage4_continue_prompt`
 - `stage4_process_incremental_prompt`
 
 The `implement` operation selects its operation mode with the `-m` flag:
 
-- `-m task`: Provide task instructions from a text file or stdin using the `-i` flag. This mode always uses planning and can affect any project files. It uses the `stage1_task_analysis_prompt` and the `stage2_task_reasonings_*` prompts.
-- `-m comment`: Generate code marked with `###IMPLEMENT###` comments in the source code. This mode always uses planning and can affect any project files, using the `stage1_analysis_prompt` and `stage2_reasonings_*` prompts.
-- `-m comment-fast`: Generate code marked with `###IMPLEMENT###` comments, but only modifies files that contain those comments and skips the planning stages (stage 2 and 3), using the `stage2_noplanning_*` prompts.
+- `-m task`: Provide task instructions from a text file or stdin using the `-i` flag. This mode uses planning and can affect project files, including new files. It uses the `stage1_task_analysis_prompt` and the `stage2_task_reasonings_*` prompts.
+- `-m comment`: Generate code marked with `###IMPLEMENT###` comments in the source code. This mode uses planning and can affect project files beyond those containing the comments, using the `stage1_analysis_prompt` and `stage2_reasonings_*` prompts.
+- `-m comment-fast`: Generate code marked with `###IMPLEMENT###` comments, but only modify files that contain those comments. It skips work-plan and file-list generation, using the `stage2_noplanning_*` prompts to prepare context for stage 4.
 
-Regardless of the selected mode (except `comment-fast`, where it is unavailable), the `-p` flag (`start`/`finish`) controls managed step-by-step execution: `-p start` performs the analysis/planning stages, saves an intermediate state, and optionally writes a Markdown report of the planned changes (via the `-o` flag), while `-p finish` resumes from that saved state and performs the actual code-generation stage.
+For `task` and `comment`, the `-p` flag (`start`/`finish`) controls managed step-by-step execution: `-p start` performs the preparation stages, saves an intermediate state, and writes a Markdown report of the planned changes to stdout or the file specified by `-o`. `-p finish` resumes from that saved state and performs the code-generation stage.
 
 #### `op_doc.json`
 

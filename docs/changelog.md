@@ -21,16 +21,16 @@ Starting from **v3.0.0**, the following versioning policy is implemented:
 
 # Roadmap
 
-Improve local trimmed-down fork of langchaingo library:
+Improve the local trimmed-down fork of the langchaingo library:
 
-- Implement missing features currently handled by `llm/mitmHTTPClient.go` - natively, inside the library;
-- (Maybe) Implement support for OpenAI Responses API - currently there are no significant advantages to using it (artificially structuring the message history on each step to reduce the context use negates the benefits of storing and transmitting encrypted reasonings, also not using tool-calling allowing us to use reasoning efforts with completions API).
+- Implement missing features currently handled by `llm/mitmHTTPClient.go` natively inside the library.
+- (Maybe) Implement native support for the OpenAI Responses API. The OpenAI connector currently adapts requests and responses for `codex` models; broader support may not offer significant advantages while message history is restructured to reduce context use and tool calling is not used.
 
-(Maybe) Improve incremental-mode file change generation for the `implement` operation (in addition to the current search-and-replace format):
+(Maybe) Improve incremental-mode file change generation for the `implement` operation, in addition to the current search-and-replace format:
 
-- Generate changes in a diff format closer to OpenAI diffs;
-- Apply with https://github.com/bluekeyes/go-gitdiff, or by using the external `patch` utility (patch Linux package, or patch from MSYS/GnuWin32), or implement a manual diff resolver;
-- Add fuzzy merge logic for search-and-replace blocks: ignore tabs/spaces, ignore small inconsistencies in pre/post lines, etc.
+- Generate changes in a diff format closer to OpenAI diffs.
+- Apply them with https://github.com/bluekeyes/go-gitdiff, the external `patch` utility (the Linux package or the MSYS/GnuWin32 version), or a manual diff resolver.
+- Add fuzzy merge logic for search-and-replace blocks: ignore tabs/spaces, small inconsistencies in pre/post lines, etc.
 
 # Changelog
 
@@ -38,40 +38,43 @@ Improve local trimmed-down fork of langchaingo library:
 
 ### Removed Obsolete Features
 
-- Removed obsolete dedicated Ollama provider support: I'm not using it for a while and do not have enough time to support it. Ollama still can be used via universal Generic provider and `/v1/chat/completions` OpenAI compatible API endpoint.
-- Removed multi-step annotation generation logic: obsolete and overcomplicated feature; most modern LLM models are able to generate decent file annotations/summaries with one call. Removed old multi-variant annotation generation/selection configuration and environment options from the default config examples.
-- Removed simplified planning mode from `implement` operation (without reasonings at stage 2), not effective enough with either task-mode or comment-mode. Now, when planning is enabled, it always includes a reasonings step.
-- Removed JSON output mode support: overcomplicated feature used only for generating file lists for review or modification; does not provide sufficient benefits in terms of either token costs or quality, sometimes blocks the use of reasoning modes with some providers and models, and is hard to maintain due to JSON schema compatibility differences across providers.
+- Removed obsolete dedicated Ollama provider support: I'm not using it for a while and do not have enough time to support it. Ollama can still be used via the Generic provider and its OpenAI-compatible API.
+- Removed multi-step annotation generation logic: an obsolete and overcomplicated feature; most modern LLM models are able to generate decent file annotations/summaries with one call. Removed old multi-variant annotation generation/selection configuration and environment options from the default config examples.
+- Removed simplified planning mode from the `implement` operation without reasonings at stage 2. When planning is enabled, it now always includes a reasonings step.
+- Removed JSON output mode support: an overcomplicated feature used only for generating file lists for review or modification. It does not provide sufficient benefits in token costs or quality, sometimes blocks the use of reasoning modes with some providers and models, and is hard to maintain due to JSON schema compatibility differences across providers.
 
 ### Improvements
 
 - Unified command-line flags across different operations. Most operations use the "mode" (`-m`) switch for their core functions. Potentially dangerous flags are less likely to cause confusion across different operations.
-- Inverted meaning of `-u` flag for supported operations: unit-test files now included into processing by-default and can be disabled with `-u` flag.
-- Added a new `onboard` operation that can validate or (re)create the system-wide `.env` configuration with a single command for a supported provider.
-- Added a new `project` operation that merges the former `init` and `misc` operations, performing project-wide initialization, checks, and validations (as opposed to the `onboard` operation, which initializes and validates global configuration). Includes all features of the former `init` and `misc` operations as well as some new features.
-- Disabled saving `.env.example` files into the `.perpetual` directory by default for the `init` mode. Added a new `-ex` flag to create the examples if needed.
-- Reworked the `implement` operation to select its operation mode with the `-m` flag: `task`, `comment`, and `comment-fast` modes.
-- In task mode (`-m task`), provide the task instructions from a text file or stdin using the `-i` flag. This mode always uses planning and can affect any project files.
-- In comment mode (`-m comment`), generate code marked with `###IMPLEMENT###` comments; this mode uses planning and can make changes to other files. For a faster variant that works only within the marked files and skips planning entirely, use `-m comment-fast`.
-- Added file deletion support to the `implement` operation; this should be useful for code refactoring or cleanup tasks. Stage 3 can now request file deletions using delete tags, and generated stashes can record and apply deleted file states. Added `delete_tags` and `delete_tags_rx` configuration entries for `project.json` used for file deletion support.
-- Added optional 2-step approach for `implement` operation (controlled with `-p` flag). Suitable when using `Perpetual` from an external agent or UI: the 1st step generates a work plan for the task and presents it to the user/agent; the 2nd step performs the actual code generation according to the plan. The generated work plan and the list of scheduled file changes can be written to stdout or to a file with the `-o` flag.
-- Added support for explicit prompt caching for OpenAI, Generic and Anthropic providers. Use it to reduce costs (more effective if using same model+effort+provider combination for different operations), explicit cache breakpoints also written to the `.message_log.txt`.
-- Store already implemented file-changes at the `implement` stage 4 as separate messages in the message history to improve LLM prefix caching.
-- Added optional per-provider/per-operation maximum request size safeguard env-options (see example `*.env` files), added cmdline flag to disable request size limits.
+- Inverted the meaning of the `-u` flag for supported operations: unit-test files are now included in processing by default and can be excluded with `-u`.
+- Added a new `onboard` operation that can validate or recreate the system-wide `.env` configuration for a supported provider. Its `check` mode validates configuration values; it does not verify credentials or connectivity.
+- Added a new `project` operation that merges the former `init` and `misc` operations, performing project-wide initialization, checks, and validations, as opposed to `onboard`, which initializes and validates global configuration.
+- Disabled saving `.env.example` files into the `.perpetual` directory by default for `project -m init`. Added a new `-ex` flag to create the examples if needed.
+- Reworked the `implement` operation to select its operation mode with the `-m` flag: `task`, `comment`, and `comment-fast`.
+- In task mode (`-m task`), provide task instructions from a text file or stdin using the `-i` flag. This mode always uses planning and can affect any project files.
+- In comment mode (`-m comment`), generate code marked with `###IMPLEMENT###` comments; this mode uses planning and can make changes to other files. For a faster variant that works only within the marked files and skips planning, use `-m comment-fast`.
+- Added file deletion support to the `implement` operation. Stage 3 can request file deletions using delete tags, and generated stashes can record and apply deleted file states. Added `delete_tags` and `delete_tags_rx` entries to `project.json`.
+- Added an optional two-step approach for the `implement` operation, controlled with `-p start` and `-p finish`. The first step generates a work plan and scheduled file changes and saves intermediate state; the second performs code generation and applies the resulting stash. The plan can be written to stdout or to a file with `-o`. Starting a new run without `-p finish` removes any pending state.
+- Added the `-nf` flag to process files intended for creation before other edits in the `implement` operation. Without it, files are processed in the order selected by the LLM.
+- Added support for explicit prompt caching for OpenAI, Generic, and Anthropic providers. Cache breakpoints are also recorded in `.message_log.txt`.
+- Store already implemented file changes at `implement` stage 4 as separate messages in the message history to improve LLM prefix caching. The last cache breakpoint is omitted from the outgoing request for the last file.
+- Added optional per-provider and per-operation maximum request size safeguards. The limit counts UTF-8 runes in rendered text, and a request is rejected when its size reaches or exceeds the configured limit. Unset or zero disables the safeguard. The `-nr` flag temporarily disables configured limits for the current run; embedding requests do not use this size check.
 - Updated `.env.example` for the Anthropic provider with support for new models.
-- Added adaptive thinking support for the Anthropic provider with a settable budget.
+- Added adaptive thinking support for the Anthropic provider with a configurable effort level, alongside numeric thinking budgets.
 - Updated `.env.example` for the OpenAI provider: set up new models for different operations and stages.
-- Improved displaying of panic failure messages: only show the stack trace when a panic is called directly, not from the logger.
-- Added a lockfile inside the `.perpetual` config directory to prevent running multiple instances at the same time for a single project.
-- Reworked logging to always go to stderr; stdout is only used for output intended for the user/agent/UI: reports, work plan, file-lists, etc.
-- Improved default configuration for dotnet platform: added support for SQL scripts (`*.sql`) used for SQL database definitions and migrations.
-- Changed langchaingo library dependency: bundled local trimmed-down version of the library for future improvements, because upstream library development seems to be stopped.
-- Added support for sending requests via Socks5 proxy with optional auth, per profile.
+- Improved displaying of panic failure messages: show a stack trace for other panics, but not for logger-generated panics.
+- Added a lockfile inside the `.perpetual` config directory to prevent multiple instances from running at the same time for a single project.
+- Reworked logging to always go to stderr; stdout is used for output intended for the user, agent, or UI: reports, work plans, file lists, etc.
+- Improved default configuration for the dotnet platform: added support for SQL scripts (`*.sql`) used for database definitions and migrations.
+- Changed the langchaingo library dependency: bundled a local trimmed-down version of the library for future improvements.
+- Added support for sending requests via a SOCKS5 proxy with optional authentication, per profile.
 - Added support for retrying the selected OpenAI service tier several times before switching to the fallback tier.
-- Added `SKILL.md` file for use with the external agents.
-- Release archives now include launcher scripts (`Perpetual.sh` for Linux and `Perpetual.bat` for Windows) that detect the current OS and CPU architecture and run the matching binary located next to the script, so binaries for different architectures can be shipped side by side.
+- Added a `SKILL.md` file for use with external agents.
+- Release archives now include launcher scripts (`Perpetual.sh` for Linux and `Perpetual.bat` for Windows) that select a binary based on CPU architecture. The Windows launcher also checks for a legacy Windows build. The current build workflow produces amd64, arm64, and x86 binaries for Linux and Windows, but does not produce the legacy `Perpetual_win7_x86.exe` binary.
 
-**NOTE**: This is an incompatible configuration change. You need to reinitialize your project config files by running `Perpetual project -m init -l <lang>` to install the updated project and operation configs. Old config files containing removed multi-step, multi-variant annotation, or JSON-output keys may fail validation. Old `project.json` files missing new delete-tag settings may also fail validation. The global LLM configuration must also be (re)created with `Perpetual onboard -m install -p <provider>`.
+**NOTE**: This release includes incompatible configuration changes. Reinitialize project config files with `Perpetual project -m init -l <lang>` to install the updated project and operation configs; back up any customizations first. Old config files containing removed multi-step, multi-variant annotation, or JSON-output keys may fail validation. Old `project.json` files missing new delete-tag settings may also fail validation.
+
+Review the global LLM configuration and update it if needed. `Perpetual onboard -m install -p <provider>` can recreate it, but **removes all existing regular files in the global Perpetual config directory**, including custom files. Back them up first. Existing environment variables and project-local `.env` settings may take precedence over the generated global settings.
 
 ## v9.12.1
 
