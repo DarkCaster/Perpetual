@@ -53,6 +53,24 @@ func SimilaritySearchStage(
 	}
 	logger.Notifyln("Attempting local similarity search")
 
+	// Load the searchable index before generating query embeddings, so an
+	// empty index requires neither an API request nor a dimension comparison.
+	logger.Traceln("Loading embeddings")
+	embeddings, _, vectorDimensions, err := utils.GetEmbeddings(filepath.Join(perpetualDir, utils.EmbeddingsFileName), sourceFiles)
+	if err != nil {
+		logger.Panicln("Failed to load embeddings:", err)
+	}
+	logger.Traceln("Done loading embeddings")
+
+	if vectorDimensions < 0 {
+		logger.Panicln("Vectors dimensions inconsistency detected for existing embeddings, check your LLM embeddings configuration and rebuild all embeddings by running embed operation with -f flag")
+	}
+
+	if vectorDimensions == 0 {
+		logger.Notifyln("No indexed vectors available for local similarity search in the selected project files")
+		return []string{}
+	}
+
 	//generate embeddings for search queries
 	searchVectors := [][]float32{}
 	var similarityThreshold float32 = math.MaxFloat32
@@ -70,17 +88,6 @@ func SimilaritySearchStage(
 			logger.Warnf("Embeddings for %s contain more than one vector (%d), this may negatively affect search results", searchTags[i], len(vectors))
 		}
 		searchVectors = append(searchVectors, vectors...)
-	}
-
-	logger.Traceln("Loading embeddings")
-	embeddings, _, vectorDimensions, err := utils.GetEmbeddings(filepath.Join(perpetualDir, utils.EmbeddingsFileName), sourceFiles)
-	if err != nil {
-		logger.Panicln("Failed to load embeddings:", err)
-	}
-	logger.Traceln("Done loading embeddings")
-
-	if vectorDimensions < 0 {
-		logger.Panicln("Vectors dimensions inconsistency detected for existing embeddings, check your LLM embeddings configuration and rebuild all embeddings by running embed operation with -f flag")
 	}
 
 	//check searchVectors have corresponding dimensions

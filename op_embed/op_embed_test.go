@@ -364,7 +364,11 @@ func (m *embedMock) assertTotal(t *testing.T, want int) {
 	}
 }
 
-func (p *embedTestProject) configureMock(t *testing.T, replies map[string][]embedMockReply) *embedMock {
+func (p *embedTestProject) configureMock(
+	t *testing.T,
+	replies map[string][]embedMockReply,
+	requestChecks ...func(),
+) *embedMock {
 	t.Helper()
 
 	mock := &embedMock{
@@ -399,6 +403,12 @@ func (p *embedTestProject) configureMock(t *testing.T, replies map[string][]embe
 			t.Errorf("unexpected embedding request payload: %+v", request)
 			http.Error(w, "unexpected payload", http.StatusBadRequest)
 			return
+		}
+
+		// Checks run while generation is in progress, before the operation
+		// receives this response and can save its completed results.
+		for _, check := range requestChecks {
+			check()
 		}
 
 		input := request.Input[0]
@@ -673,29 +683,195 @@ func TestEmbedLLMFailurePreservesPartialResults(t *testing.T) {
 	}
 }
 
-func TestEmbedEmptyFilesPreservePartialResults(t *testing.T) {
+// Removing the last indexed record writes an empty MessagePack index.
+// Keep this lifecycle covered: loading that index must not panic, repeated
+// empty-source processing must leave it unchanged, and later nonempty content
+// must be indexed normally.
+func TestEmbedEmptySourcesAreNotIndexed(t *testing.T) {
+	cases := []struct {
+		name     string
+		contents string
+	}{
+		{name: "zero-bytes"},
+		{name: "spaces", contents: "    "},
+		{name: "tabs", contents: "\t\t"},
+		{name: "line-breaks", contents: "\r\n\n\r"},
+		{name: "mixed-ASCII-whitespace", contents: " \t\r\n\v\f "},
+		{
+			name: "Unicode-whitespace",
+			contents: "\u0085\u00a0\u1680\u2000\u2001\u2002\u2003" +
+				"\u2004\u2005\u2006\u2007\u2008\u2009\u200a" +
+				"\u2028\u2029\u202f\u205f\u3000",
+		},
+		{
+			name:     "decoded-UTF8-BOM-and-whitespace",
+			contents: "\ufeff \t\r\n",
+		},
+	}
+
+	for _, tc := range cases {
+		for _, indexed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/indexed=%v", tc.name, indexed), func(t *testing.T) {
+				p := newEmbedTestProject(t)
+				if indexed {
+					p.seed(t, map[string]string{
+						"empty.go": "previously nonempty source contents",
+					})
+				}
+				p.write(t, "empty.go", tc.contents)
+
+				const filledContents = "EMBED_TEST_FILLED_AFTER_EMPTY_FILE"
+				vectors := [][]float32{{0.8, 0.6}}
+				mock := p.configureMock(t, map[string][]embedMockReply{
+					filledContents: {{Vectors: vectors}},
+				})
+
+				// Empty sources are successfully handled without a request,
+				// including when removing the last record in the index.
+				p.run(t, false, "-m", "normal")
+
+				if indexed {
+					p.assertStored(t, map[string]embedTestRecord{})
+					p.assertDimensions(t, 0, "empty.go")
+				} else {
+					p.assertStorageMissing(t)
+				}
+				mock.assertTotal(t, 0)
+
+				// No checksum-only or empty-vector marker is stored. The file
+				// may be reconsidered, but another run must remain successful
+				// and must not modify storage or contact the provider.
+				p.assertChanged(t, "empty.go")
+				before := p.snapshot(t)
+				p.run(t, false, "-m", "normal")
+				p.assertStorageUnchanged(t, before)
+				mock.assertTotal(t, 0)
+
+				// Once real content appears, normal change detection must
+				// generate and store vectors with the current checksum.
+				p.write(t, "empty.go", filledContents)
+				p.run(t, false, "-m", "normal")
+				p.assertStored(t, map[string]embedTestRecord{
+					"empty.go": p.currentRecord(t, "empty.go", vectors),
+				})
+				p.assertChanged(t)
+				mock.assertCount(t, filledContents, 1)
+				mock.assertTotal(t, 1)
+			})
+		}
+	}
+}
+
+func TestEmbedEmptyFilesAreRemovedDuringPartialUpdate(t *testing.T) {
 	p := newPartialEmbedTestProject(t)
 	p.write(t, "failed.go", "")
-	p.write(t, "new.go", "")
+	p.write(t, "new.go", " \t\r\n\u2003\u00a0")
 
 	vectors := [][]float32{{0.8, 0.6}}
 	mock := p.configureMock(t, map[string][]embedMockReply{
 		embedGoodContents: {{Vectors: vectors}},
 	})
 
-	// The connector returns an empty successful result for empty content
-	// without contacting the API. This exercises the operation's own empty
-	// result guard, independently of provider response validation.
-	p.run(t, true, "-m", "normal")
+	p.run(t, false, "-m", "normal")
 
-	assertPartialEmbedTestState(t, p, vectors)
+	// Neither the previously indexed empty file nor the new whitespace-only
+	// file may retain a record alongside the successfully generated vectors.
+	p.assertStored(t, map[string]embedTestRecord{
+		"good.go": p.currentRecord(t, "good.go", vectors),
+	})
+	p.assertChanged(t, "failed.go", "new.go")
+	mock.assertCount(t, embedGoodContents, 1)
 	mock.assertTotal(t, 1)
+}
+
+func TestEmbedNonemptySourcesAreIndexed(t *testing.T) {
+	cases := []struct {
+		name     string
+		contents string
+	}{
+		{
+			name:     "surrounded-by-ASCII-whitespace",
+			contents: " \t\n" + embedGoodContents + "\n\t ",
+		},
+		{
+			name:     "surrounded-by-Unicode-whitespace",
+			contents: "\u00a0\u2003" + embedGoodContents + "\u2028\u3000",
+		},
+		{
+			// A zero-width space is not Unicode whitespace according to
+			// strings.TrimSpace and must not be discarded as an empty source.
+			name:     "non-whitespace-zero-width-character",
+			contents: "\u200b",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newEmbedTestProject(t)
+			p.write(t, "source.go", tc.contents)
+
+			vectors := [][]float32{{0.8, 0.6}}
+			replies := map[string][]embedMockReply{
+				tc.contents: {{Vectors: vectors}},
+			}
+			// This test checks source classification, not whether the
+			// connector's chunking preserves surrounding whitespace.
+			replies[strings.TrimSpace(tc.contents)] = []embedMockReply{{Vectors: vectors}}
+			mock := p.configureMock(t, replies)
+
+			p.run(t, false, "-m", "normal")
+
+			p.assertStored(t, map[string]embedTestRecord{
+				"source.go": p.currentRecord(t, "source.go", vectors),
+			})
+			p.assertChanged(t)
+			mock.assertTotal(t, 1)
+		})
+	}
+}
+
+func TestEmbedEmptySingleFileRespectsSelectionAndFilters(t *testing.T) {
+	for _, mode := range []string{"normal", "full"} {
+		for _, filtered := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/filtered=%v", mode, filtered), func(t *testing.T) {
+				p := newEmbedTestProject(t)
+				p.seed(t, map[string]string{
+					"selected.go":  "original selected contents",
+					"other.go":     "original other contents",
+					"unchanged.go": "unchanged contents",
+				})
+				p.write(t, "selected.go", " \t\n\u2003")
+				p.write(t, "other.go", "changed other contents")
+				p.write(t, "unembedded.go", "")
+
+				mock := p.configureMock(t, nil)
+				before := p.snapshot(t)
+				args := []string{"-m", mode, "-i", "selected.go"}
+				if filtered {
+					args = append(args, "-x", p.filter(t, `^selected\.go$`))
+				}
+
+				p.run(t, false, args...)
+
+				want := cloneEmbedTestRecords(p.oldRecords)
+				if filtered {
+					// Filtering takes precedence over empty-source handling.
+					p.assertStorageUnchanged(t, before)
+				} else {
+					delete(want, "selected.go")
+				}
+				p.assertStored(t, want)
+				p.assertChanged(t, "other.go", "selected.go", "unembedded.go")
+				mock.assertTotal(t, 0)
+			})
+		}
+	}
 }
 
 func TestEmbedAllFilesFailDoesNotAdvanceChecksums(t *testing.T) {
 	for _, mode := range []string{"normal", "full"} {
 		for _, existingStorage := range []bool{false, true} {
-			for _, failure := range []string{"query", "read", "empty-file"} {
+			for _, failure := range []string{"query", "read", "empty", "empty-vector"} {
 				name := fmt.Sprintf("%s/existingStorage=%v/%s", mode, existingStorage, failure)
 				t.Run(name, func(t *testing.T) {
 					p := newEmbedTestProject(t)
@@ -709,18 +885,14 @@ func TestEmbedAllFilesFailDoesNotAdvanceChecksums(t *testing.T) {
 					p.write(t, "new.go", embedNewContents)
 
 					var replies map[string][]embedMockReply
-					switch failure {
-					case "query":
-						replies = map[string][]embedMockReply{
-							embedFailedContents: {{Failure: "query"}},
-							embedNewContents:    {{Failure: "query"}},
-						}
-					case "read":
+					if failure == "read" {
 						p.write(t, "failed.go", string([]byte{0xff}))
 						p.write(t, "new.go", string([]byte{0xff}))
-					case "empty-file":
-						p.write(t, "failed.go", "")
-						p.write(t, "new.go", "")
+					} else {
+						replies = map[string][]embedMockReply{
+							embedFailedContents: {{Failure: failure}},
+							embedNewContents:    {{Failure: failure}},
+						}
 					}
 
 					mock := p.configureMock(t, replies)
@@ -731,26 +903,25 @@ func TestEmbedAllFilesFailDoesNotAdvanceChecksums(t *testing.T) {
 
 					p.run(t, true, "-m", mode)
 
-					if mode == "normal" {
-						p.assertStorageUnchanged(t, before)
-						if existingStorage {
-							p.assertStored(t, p.oldRecords)
-						}
+					// Even a full rebuild must preserve the previous on-disk
+					// index if every attempted file failed. An absent index
+					// must remain absent rather than becoming an empty one.
+					p.assertStorageUnchanged(t, before)
+					if existingStorage {
+						p.assertStored(t, p.oldRecords)
 					} else {
-						// Preserve the existing full-rebuild contract:
-						// old storage is removed before generation starts.
 						p.assertStorageMissing(t)
 					}
 					p.assertChanged(t, "failed.go", "new.go")
 
-					if failure == "query" {
+					if failure == "read" {
+						mock.assertTotal(t, 0)
+					} else {
 						for _, input := range []string{embedFailedContents, embedNewContents} {
 							if got := mock.count(input); got < 2 {
 								t.Errorf("requests for %q = %d, want exhausted retries", input, got)
 							}
 						}
-					} else {
-						mock.assertTotal(t, 0)
 					}
 				})
 			}
@@ -860,7 +1031,7 @@ func TestEmbedSuccessfulModesUpdateAndPruneEntries(t *testing.T) {
 			mock := p.configureMock(t, map[string][]embedMockReply{
 				"EMBED_TEST_CHANGED_FILE":   {{Vectors: changedVectors}},
 				"EMBED_TEST_UNCHANGED_FILE": {{Vectors: unchangedVectors}},
-				embedNewContents:           {{Vectors: newVectors}},
+				embedNewContents:            {{Vectors: newVectors}},
 			})
 
 			p.run(t, false, "-m", mode)
@@ -911,7 +1082,7 @@ func TestEmbedFullRebuildAllowsDimensionChange(t *testing.T) {
 	changedVectors := [][]float32{{0.2, 0.3, 0.4}}
 	unchangedVectors := [][]float32{{0.5, 0.6, 0.7}}
 	mock := p.configureMock(t, map[string][]embedMockReply{
-		embedGoodContents:          {{Vectors: changedVectors}},
+		embedGoodContents:           {{Vectors: changedVectors}},
 		"EMBED_TEST_UNCHANGED_FILE": {{Vectors: unchangedVectors}},
 	})
 
@@ -954,6 +1125,148 @@ func TestEmbedFullRebuildDoesNotRetainFailedOrFilteredEntries(t *testing.T) {
 	mock.assertCount(t, "filtered contents", 0)
 	if got := mock.count(embedFailedContents); got < 2 {
 		t.Fatalf("failed file requests = %d, want exhausted retries", got)
+	}
+}
+
+func TestEmbedFullRebuildKeepsStorageUntilReplacement(t *testing.T) {
+	for _, partialFailure := range []bool{false, true} {
+		t.Run(fmt.Sprintf("partialFailure=%v", partialFailure), func(t *testing.T) {
+			p := newEmbedTestProject(t)
+			p.seed(t, map[string]string{
+				"good.go":   "original good contents",
+				"second.go": "original second contents",
+			})
+			p.write(t, "good.go", embedGoodContents)
+			p.write(t, "second.go", embedNewContents)
+			before := p.snapshot(t)
+
+			goodVectors := [][]float32{{0.2, 0.3, 0.4}}
+			secondVectors := [][]float32{{0.5, 0.6, 0.7}}
+			secondReply := embedMockReply{Vectors: secondVectors}
+			if partialFailure {
+				secondReply = embedMockReply{Failure: "query"}
+			}
+			mock := p.configureMock(t, map[string][]embedMockReply{
+				embedGoodContents: {{Vectors: goodVectors}},
+				embedNewContents:  {secondReply},
+			}, func() {
+				// This callback runs in the HTTP handler: use Errorf rather
+				// than Fatalf so a failure cannot terminate its goroutine.
+				data, err := os.ReadFile(p.storagePath())
+				if err != nil {
+					t.Errorf("old storage unavailable during full rebuild: %v", err)
+					return
+				}
+				if !bytes.Equal(data, before.data) {
+					t.Error("old storage changed before full rebuild processing finished")
+				}
+			})
+
+			p.run(t, partialFailure, "-m", "full")
+
+			// Replacement must contain only this rebuild's results, even
+			// when a failed file still had valid old vectors on disk.
+			want := map[string]embedTestRecord{
+				"good.go": p.currentRecord(t, "good.go", goodVectors),
+			}
+			if partialFailure {
+				p.assertChanged(t, "second.go")
+				mock.assertCount(t, embedNewContents, 2)
+			} else {
+				want["second.go"] = p.currentRecord(t, "second.go", secondVectors)
+				p.assertChanged(t)
+				mock.assertCount(t, embedNewContents, 1)
+			}
+			p.assertStored(t, want)
+			p.assertDimensions(t, 3, "good.go", "second.go")
+			mock.assertCount(t, embedGoodContents, 1)
+		})
+	}
+}
+
+func TestEmbedFullRebuildCanSaveEmptyIndex(t *testing.T) {
+	cases := []struct {
+		name           string
+		files          map[string]string
+		filters        []string
+		wantIncomplete bool
+	}{
+		{
+			name: "only-empty-sources",
+			files: map[string]string{
+				"empty.go":      "",
+				"whitespace.go": " \t\r\n\u00a0\u2003",
+			},
+		},
+		{
+			name: "empty-source-and-failed-generation",
+			files: map[string]string{
+				"empty.go":  " \t\u3000",
+				"failed.go": embedFailedContents,
+			},
+			wantIncomplete: true,
+		},
+		{
+			name: "no-project-files",
+		},
+		{
+			name: "all-project-files-filtered",
+			files: map[string]string{
+				"filtered.go": "contents excluded from the rebuild",
+			},
+			filters: []string{`^filtered\.go$`},
+		},
+	}
+
+	for _, tc := range cases {
+		for _, existingStorage := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/existingStorage=%v", tc.name, existingStorage), func(t *testing.T) {
+				p := newEmbedTestProject(t)
+				if existingStorage {
+					p.seed(t, map[string]string{
+						"obsolete.go": "previously indexed contents",
+					})
+					if err := os.Remove(filepath.Join(p.root, "obsolete.go")); err != nil {
+						t.Fatalf("remove obsolete source file: %v", err)
+					}
+				}
+
+				names := make([]string, 0, len(tc.files))
+				for name, contents := range tc.files {
+					p.write(t, name, contents)
+					names = append(names, name)
+				}
+				slices.Sort(names)
+
+				var replies map[string][]embedMockReply
+				if tc.wantIncomplete {
+					replies = map[string][]embedMockReply{
+						embedFailedContents: {{Failure: "query"}},
+					}
+				}
+				mock := p.configureMock(t, replies)
+
+				args := []string{"-m", "full"}
+				if len(tc.filters) > 0 {
+					args = append(args, "-x", p.filter(t, tc.filters...))
+				}
+				p.run(t, tc.wantIncomplete, args...)
+
+				// Handling an empty file is successful progress, not a
+				// generation failure. A rebuild with no selected files is
+				// also allowed to replace obsolete storage with an empty index.
+				p.assertStored(t, map[string]embedTestRecord{})
+				p.assertDimensions(t, 0, names...)
+				p.assertChanged(t, names...)
+
+				if tc.wantIncomplete {
+					mock.assertCount(t, embedFailedContents, 2)
+					mock.assertTotal(t, 2)
+				} else {
+					mock.assertTotal(t, 0)
+				}
+			})
+		}
 	}
 }
 
@@ -1031,6 +1344,7 @@ func TestEmbedDryRunDoesNotModifyStorage(t *testing.T) {
 		name   string
 		single bool
 		filter bool
+		empty  bool
 		output string
 	}{
 		{
@@ -1053,6 +1367,30 @@ func TestEmbedDryRunDoesNotModifyStorage(t *testing.T) {
 			filter: true,
 			output: "",
 		},
+		{
+			name:   "all-empty",
+			empty:  true,
+			output: "other.go\nselected.go\n",
+		},
+		{
+			name:   "empty-single-file",
+			single: true,
+			empty:  true,
+			output: "selected.go\n",
+		},
+		{
+			name:   "empty-user-filter",
+			filter: true,
+			empty:  true,
+			output: "other.go\n",
+		},
+		{
+			name:   "filtered-empty-single-file",
+			single: true,
+			filter: true,
+			empty:  true,
+			output: "",
+		},
 	}
 
 	for _, existingStorage := range []bool{false, true} {
@@ -1063,8 +1401,14 @@ func TestEmbedDryRunDoesNotModifyStorage(t *testing.T) {
 					"selected.go": "original selected contents",
 					"other.go":    "original other contents",
 				})
-				p.write(t, "selected.go", "changed selected contents")
-				p.write(t, "other.go", "changed other contents")
+				selectedContents := "changed selected contents"
+				otherContents := "changed other contents"
+				if tc.empty {
+					selectedContents = ""
+					otherContents = " \t\r\n\u2003"
+				}
+				p.write(t, "selected.go", selectedContents)
+				p.write(t, "other.go", otherContents)
 				if !existingStorage {
 					if err := os.Remove(p.storagePath()); err != nil {
 						t.Fatalf("remove embedding storage: %v", err)
@@ -1098,10 +1442,10 @@ func TestEmbedDryRunDoesNotModifyStorage(t *testing.T) {
 func TestEmbedQueryUpdatesIndexAndPreservesFilteredChecksums(t *testing.T) {
 	p := newEmbedTestProject(t)
 	p.seed(t, map[string]string{
-		"good.go":         "original good contents",
-		"blocked.go":      "original blocked contents",
-		"helper_test.go":  "original test contents",
-		"unchanged.go":    "unchanged contents",
+		"good.go":        "original good contents",
+		"blocked.go":     "original blocked contents",
+		"helper_test.go": "original test contents",
+		"unchanged.go":   "unchanged contents",
 	})
 	p.write(t, "good.go", embedGoodContents)
 	p.write(t, "blocked.go", "changed blocked contents")
@@ -1144,4 +1488,103 @@ func TestEmbedQueryUpdatesIndexAndPreservesFilteredChecksums(t *testing.T) {
 	mock.assertCount(t, embedNewContents, 1)
 	mock.assertCount(t, embedTestQuestion, 1)
 	mock.assertTotal(t, 3)
+}
+
+func TestEmbedQueryExcludesEmptySources(t *testing.T) {
+	for _, indexedEmptyFile := range []bool{false, true} {
+		for _, retainNonemptyFile := range []bool{false, true} {
+			name := fmt.Sprintf("indexedEmptyFile=%v/retainNonemptyFile=%v",
+				indexedEmptyFile, retainNonemptyFile)
+			t.Run(name, func(t *testing.T) {
+				p := newEmbedTestProject(t)
+				seedContents := make(map[string]string)
+				if indexedEmptyFile {
+					seedContents["empty.go"] = "previously nonempty contents"
+				}
+				if retainNonemptyFile {
+					seedContents["good.go"] = "unchanged searchable contents"
+				}
+				if len(seedContents) > 0 {
+					p.seed(t, seedContents)
+				}
+				p.write(t, "empty.go", " \t\r\n\u2003")
+				p.write(t, "question.md", embedTestQuestion)
+
+				var replies map[string][]embedMockReply
+				if retainNonemptyFile {
+					replies = map[string][]embedMockReply{
+						embedTestQuestion: {{Vectors: p.oldRecords["good.go"].Vectors}},
+					}
+				}
+				mock := p.configureMock(t, replies)
+
+				output := captureEmbedTestStdout(t, func() {
+					p.run(t, false, "-m", "query", "-i", "question.md", "-s", "1")
+				})
+
+				want := make(map[string]embedTestRecord)
+				wantOutput := ""
+				wantRequests := 0
+				if retainNonemptyFile {
+					want["good.go"] = p.oldRecords["good.go"]
+					wantOutput = "good.go\n"
+					wantRequests = 1
+				}
+				if output != wantOutput {
+					t.Fatalf("query output = %q, want %q", output, wantOutput)
+				}
+
+				if indexedEmptyFile || retainNonemptyFile {
+					p.assertStored(t, want)
+				} else {
+					p.assertStorageMissing(t)
+				}
+				p.assertChanged(t, "empty.go")
+
+				// Missing storage and deletion of the last indexed record
+				// must both skip query embedding generation. With a retained
+				// nonempty file, only the question needs an API request.
+				mock.assertCount(t, embedTestQuestion, wantRequests)
+				mock.assertTotal(t, wantRequests)
+			})
+		}
+	}
+}
+
+func TestEmbedQuerySkipsSearchWhenOnlyExcludedFilesHaveVectors(t *testing.T) {
+	p := newEmbedTestProject(t)
+	p.seed(t, map[string]string{
+		"allowed.go":     "original allowed contents",
+		"blocked.go":     "original blocked contents",
+		"helper_test.go": "original test contents",
+	})
+	p.write(t, "allowed.go", "")
+	p.write(t, "blocked.go", " \t\n")
+	p.write(t, "helper_test.go", "\u00a0\u2003")
+	p.write(t, "question.md", embedTestQuestion)
+
+	mock := p.configureMock(t, nil)
+	filter := p.filter(t, `^blocked\.go$`)
+
+	output := captureEmbedTestStdout(t, func() {
+		p.run(t, false,
+			"-m", "query",
+			"-i", "question.md",
+			"-s", "1",
+			"-u",
+			"-x", filter,
+		)
+	})
+	if output != "" {
+		t.Fatalf("query output = %q, want no results", output)
+	}
+
+	// Empty-source handling must not touch files excluded by either filter.
+	// Their stored vectors remain, but none are searchable in this query.
+	want := cloneEmbedTestRecords(p.oldRecords)
+	delete(want, "allowed.go")
+	p.assertStored(t, want)
+	p.assertDimensions(t, 2, "blocked.go", "helper_test.go")
+	p.assertChanged(t, "allowed.go", "blocked.go", "helper_test.go")
+	mock.assertTotal(t, 0)
 }

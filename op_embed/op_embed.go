@@ -24,6 +24,13 @@ func embedFlags() *flag.FlagSet {
 	return flag.NewFlagSet(OpName, flag.ExitOnError)
 }
 
+// isEmptyEmbeddingSource reports whether decoded source text contains only
+// Unicode whitespace, including spaces, tabs and line breaks. This policy
+// applies only to source files; search queries keep their existing handling.
+func isEmptyEmbeddingSource(content string) bool {
+	return strings.TrimSpace(content) == ""
+}
+
 func Run(args []string, innerCall bool, logger logging.ILogger) {
 	var help, verbose, trace, excludeTests bool
 	var inputFile, userFilterFile, mode string
@@ -201,6 +208,7 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 	}
 	logger.Traceln("Done loading embeddings")
 
+	fullRebuild := false
 	var filesToEmbed []string
 	if mode != "QUERY" && inputFile != "" {
 		// Check if requested file is within fileNames array
@@ -214,13 +222,12 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 		}
 		filesToEmbed = utils.NewSlice(requestedFile)
 	} else if force {
-		logger.Debugln("Removing obsolete embeddings storage file:", embeddingsFilePath)
-		if err = utils.RemoveFile(embeddingsFilePath); err != nil {
-			logger.Panicln("Failed to remove obsolete embeddings storage file:", err)
-		}
+		fullRebuild = true
+		logger.Debugln("Preparing full embeddings rebuild; keeping existing storage until processing finishes")
 		filesToEmbed = utils.NewSlice(fileNames...)
 		sort.Strings(filesToEmbed)
-		//clear-out previously loaded embeddings
+		// Clear only the in-memory index. Old vectors must not be mixed with
+		// results from a potentially different model or dimensionality.
 		embeddings = make(map[string][][]float32)
 		vectorDimensions = 0
 	} else {
@@ -257,8 +264,8 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 
 	// Keep checksums paired with the embeddings they describe. The current
 	// fileChecksums and loaded oldChecksums remain unchanged throughout processing.
-	// A full rebuild has already cleared embeddings, so it starts with no saved
-	// checksums and cannot mix old vectors with a new model or dimensionality.
+	// A full rebuild starts with empty in-memory maps, while the previous
+	// on-disk index remains untouched until replacement data is ready.
 	checksumsToSave := make(map[string]string, len(fileNames))
 	for file := range embeddings {
 		checksumsToSave[file] = oldChecksums[file]
@@ -281,6 +288,9 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 
 	errorFlag := false
 	changedFlag := false
+	// Successfully handling an empty source file also counts as progress,
+	// even when there was no existing embedding record to remove.
+	processedAnyFile := false
 	for i, filePath := range filesToEmbed {
 		// Read file contents and generate embedding
 		fileBytes, wrn, err := utils.LoadTextFile(filepath.Join(projectRootDir, filePath))
@@ -293,6 +303,19 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 			logger.Warnf("%s: %s", filePath, wrn)
 		}
 		fileContents := string(fileBytes)
+		if isEmptyEmbeddingSource(fileContents) {
+			logger.Debugln("Skipping embedding generation for empty source file:", filePath)
+			if _, exists := embeddings[filePath]; exists {
+				// Empty files have no searchable contents. Remove both the
+				// old vectors and their checksum instead of storing a marker.
+				delete(embeddings, filePath)
+				delete(checksumsToSave, filePath)
+				changedFlag = true
+			}
+			processedAnyFile = true
+			continue
+		}
+
 		onFailRetriesLeft := max(connector.GetOnFailureRetryLimit(), 1)
 		for ; onFailRetriesLeft >= 0; onFailRetriesLeft-- {
 			logger.Infof("%d: %s", i+1, filePath)
@@ -349,17 +372,26 @@ func Run(args []string, innerCall bool, logger logging.ILogger) {
 			embeddings[filePath] = vectors
 			checksumsToSave[filePath] = fileChecksums[filePath]
 			changedFlag = true
+			processedAnyFile = true
 			break
 		}
 	}
 
-	// Save updated embeddings
-	if changedFlag {
+	// Save generated vectors and deletions together. A full rebuild replaces
+	// the old index after any successful processing, including empty files,
+	// or when there was no work to perform. If every attempted file failed,
+	// leave the previous storage untouched.
+	//
+	// Saving an empty index is intentional: it removes stale records when
+	// the last indexed file becomes empty or a rebuild produces no vectors.
+	if changedFlag || (fullRebuild && (processedAnyFile || !errorFlag)) {
 		logger.Infoln("Saving embeddings")
 		if err := utils.SaveEmbeddings(embeddingsFilePath, checksumsToSave, embeddings); err != nil {
 			logger.Panicln("Failed to save embeddings:", err)
 		}
 		logger.Traceln("Done saving embeddings")
+	} else if fullRebuild && errorFlag {
+		logger.Warnln("Full embeddings rebuild failed; existing storage was left unchanged")
 	} else {
 		logger.Infoln("Embeddings unchanged")
 	}
