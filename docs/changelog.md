@@ -34,7 +34,7 @@ Improve the local trimmed-down fork of the langchaingo library:
 
 # Changelog
 
-## v10.0.0 (in progress)
+## v10.0.0
 
 ### Removed Obsolete Features
 
